@@ -69,7 +69,8 @@ class GameSession(
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
         WLP.FLAG_LAYOUT_IN_SCREEN or WLP.FLAG_LAYOUT_NO_LIMITS or WLP.FLAG_SPLIT_TOUCH
 
-    private fun effectiveStreamerZeroOpacity(): Boolean = false
+    private fun effectiveStreamerZeroOpacity(): Boolean =
+        store.streamerMode() && GiftCode.isActive()
 
     private fun winFlags(extra: Int = 0): Int = baseFlags or extra
 
