@@ -207,10 +207,10 @@ public final class InputServer {
     }
 
     private static int[] rawXY(float x, float y) {
-        float w = scrW, h = scrH;
         int rot = scrRot;
-        float nw = (rot == 1 || rot == 3) ? h : w;
-        float nh = (rot == 1 || rot == 3) ? w : h;
+        float w = scrW, h = scrH;
+        float nw = (rot == 1 || rot == 3) ? Math.min(w, h) : Math.min(w, h);
+        float nh = (rot == 1 || rot == 3) ? Math.max(w, h) : Math.max(w, h);
         float nx, ny;
         switch (rot) {
             case 1: nx = nw - y; ny = x; break;
@@ -567,10 +567,10 @@ public final class InputServer {
     }
 
     private static float[] screenXY(int rawX, int rawY) {
-        float w = scrW, h = scrH;
         int rot = scrRot;
-        float nw = (rot == 1 || rot == 3) ? h : w;
-        float nh = (rot == 1 || rot == 3) ? w : h;
+        float w = scrW, h = scrH;
+        float nw = Math.min(w, h);
+        float nh = Math.max(w, h);
         float nx = rawX / (float) Math.max(1, evMaxX) * nw;
         float ny = rawY / (float) Math.max(1, evMaxY) * nh;
         switch (rot) {
