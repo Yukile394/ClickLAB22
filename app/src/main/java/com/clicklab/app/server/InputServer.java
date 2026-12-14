@@ -48,6 +48,7 @@ public final class InputServer {
     private static volatile long okCount = 0;
     private static volatile long failCount = 0;
     private static volatile int shellInflight = 0;
+    private static volatile int maxCps = 35;
 
     private static final Object LOCK = new Object();
     private static final ArrayList<Ptr> PTRS = new ArrayList<Ptr>();
@@ -769,6 +770,9 @@ public final class InputServer {
                         scrH = Integer.parseInt(p[3]);
                     } else if (c.equals("MODE") && p.length >= 2) {
                         injMode = Integer.parseInt(p[1]);
+                    } else if (c.equals("MAXCPS") && p.length >= 2) {
+                        maxCps = Math.min(Math.max(Integer.parseInt(p[1]), 1), 99);
+                        clampActiveBursts();
                     } else if (c.equals("DIAG")) {
                         reply(out, diag());
                     } else if (c.equals("STOPALL")) {
@@ -811,11 +815,30 @@ public final class InputServer {
 
     // ---------- burst ----------
 
+    private static int clampCpsForKey(String key, int cps) {
+        int cap = (key != null && key.startsWith("m")) ? Math.min(maxCps, 10) : maxCps;
+        return Math.min(Math.max(cps, 1), cap);
+    }
+
+    private static void clampActiveBursts() {
+        ArrayList<Burst> toClamp = new ArrayList<Burst>();
+        synchronized (BURSTS) {
+            for (Burst b : BURSTS.values()) {
+                int cap = clampCpsForKey(b.key, b.cps);
+                if (b.cps > cap) toClamp.add(b);
+            }
+        }
+        for (Burst b : toClamp) {
+            startBurst(b.key, b.x, b.y, clampCpsForKey(b.key, b.cps));
+        }
+    }
+
     private static void startBurst(String key, float x, float y, int cps) {
         stopBurst(key);
+        int allowed = clampCpsForKey(key, cps);
         burstStarts++;
-        lastBurst = key + "@" + (int) x + "," + (int) y + " " + cps + "cps";
-        Burst b = new Burst(key, x, y, Math.min(Math.max(cps, 1), 99));
+        lastBurst = key + "@" + (int) x + "," + (int) y + " " + allowed + "cps";
+        Burst b = new Burst(key, x, y, allowed);
         b.setDaemon(true);
         synchronized (BURSTS) {
             BURSTS.put(key, b);
