@@ -8,11 +8,17 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Display
+import android.view.Surface
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -48,6 +54,7 @@ class GameSession(
 ) {
     private val wm = svc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val dm = svc.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    private val sm = svc.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val imm = svc.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     private val handler = Handler(Looper.getMainLooper())
     private fun dp(v: Int): Int = svc.dp(v)
@@ -91,6 +98,52 @@ class GameSession(
     private var emptyCard: View? = null
     private var selectedKey = ""
     private var giftTicker: Runnable? = null
+    private var lastRot = -1
+    private var screenChangeRun: Runnable? = null
+    private var rotCheckTries = 0
+    @Volatile private var motionGuardUntil = 0L
+    private var sensorRegistered = false
+    private var lastAccelMag = 9.81f
+    private var accelInit = false
+
+    private val motionListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+            val ax = event.values[0]
+            val ay = event.values[1]
+            val az = event.values[2]
+            val mag = kotlin.math.sqrt((ax * ax + ay * ay + az * az).toDouble()).toFloat()
+            if (!accelInit) {
+                accelInit = true
+                lastAccelMag = mag
+                return
+            }
+            val delta = abs(mag - lastAccelMag)
+            lastAccelMag = mag
+            // Yalnızca sert darbe, düşürme veya ani sarsıntıda yanlış tetiklemeyi engelle (normal jiroskop nişanını etkilemez)
+            if (delta > 16f || mag > 26f) {
+                motionGuardUntil = SystemClock.uptimeMillis() + 280L
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    private fun registerMotionSensor() {
+        if (sensorRegistered) return
+        val s = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        accelInit = false
+        sensorRegistered = try {
+            sm.registerListener(motionListener, s, SensorManager.SENSOR_DELAY_UI)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun unregisterMotionSensor() {
+        if (!sensorRegistered) return
+        sensorRegistered = false
+        try { sm?.unregisterListener(motionListener) } catch (e: Exception) { }
+    }
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
@@ -104,8 +157,11 @@ class GameSession(
         }
     }
 
+    private fun currentRotation(): Int =
+        try { dm.getDisplay(Display.DEFAULT_DISPLAY).rotation } catch (e: Exception) { Surface.ROTATION_0 }
+
     private fun sendScreen() {
-        val rot = try { dm.getDisplay(Display.DEFAULT_DISPLAY).rotation } catch (e: Exception) { 0 }
+        val rot = currentRotation()
         cmd.send("SCR $rot $screenW $screenH")
         cmd.send("MODE ${store.injMode()}")
         cmd.send("DEVMODE ${store.devMode()}")
@@ -113,6 +169,7 @@ class GameSession(
 
     init {
         measureScreen()
+        lastRot = currentRotation()
         sendScreen()
         km = store.keymap(pkg, portrait)
         dm.registerDisplayListener(displayListener, handler)
@@ -137,6 +194,9 @@ class GameSession(
 
     fun destroy() {
         shown = false
+        screenChangeRun?.let { handler.removeCallbacks(it) }
+        screenChangeRun = null
+        unregisterMotionSensor()
         cancelGrabRunnables()
         stopGiftTicker()
         cmd.send("GRAB 0")
@@ -154,14 +214,49 @@ class GameSession(
     }
 
     private fun onScreenChanged() {
-        val b = wm.maximumWindowMetrics.bounds
-        if (b.width() == screenW && b.height() == screenH) { sendScreen(); return }
         cmd.send("STOPALL")
         toggled.clear()
+        for (e in els) {
+            if (e.firing) {
+                e.firing = false
+                e.invalidate()
+            }
+        }
+        motionGuardUntil = SystemClock.uptimeMillis() + 350L
+        screenChangeRun?.let { handler.removeCallbacks(it) }
+        rotCheckTries = 0
+        val r = Runnable { applyScreenChange() }
+        screenChangeRun = r
+        handler.postDelayed(r, 120L)
+    }
+
+    private fun applyScreenChange() {
+        screenChangeRun = null
+        val b = wm.maximumWindowMetrics.bounds
+        val rot = currentRotation()
+        val rotLandscape = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
+        val boundsLandscape = b.width() > b.height()
+        if (rotLandscape != boundsLandscape && rotCheckTries < 4) {
+            rotCheckTries++
+            val r = Runnable { applyScreenChange() }
+            screenChangeRun = r
+            handler.postDelayed(r, 80L)
+            return
+        }
+        val dimsChanged = b.width() != screenW || b.height() != screenH
+        val rotChanged = rot != lastRot
+        if (!dimsChanged && !rotChanged) {
+            sendScreen()
+            sendRings()
+            return
+        }
+        lastRot = rot
         val was = shown
         if (was) hideAll()
         editing = false
-        measureScreen()
+        selectedKey = ""
+        screenW = b.width()
+        screenH = b.height()
         sendScreen()
         km = store.keymap(pkg, portrait)
         if (was) showAll()
@@ -257,6 +352,8 @@ class GameSession(
         val parts = line.split(" ")
         if (parts.size < 2) return
         val id = parts[1].toIntOrNull() ?: return
+        val guarded = parts[0] == "RD" && SystemClock.uptimeMillis() < motionGuardUntil
+        if (guarded) return
         if (id >= 1000) {
             val t = km.tetikById(id - 1000) ?: return
             val el = findEl("r${t.id}")
@@ -275,6 +372,7 @@ class GameSession(
     }
 
     private fun showAll() {
+        registerMotionSensor()
         startEvents()
         sendScreen()
         if (editing) {
@@ -287,6 +385,7 @@ class GameSession(
     }
 
     private fun hideAll() {
+        unregisterMotionSensor()
         cancelGrabRunnables()
         cmd.send("GRAB 0")
         cmd.send("RINGCLR")
@@ -628,6 +727,7 @@ class GameSession(
                 val t = km.tetikById(elId) ?: return false
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        if (SystemClock.uptimeMillis() < motionGuardUntil) return false
                         if (hypot(e.x - cx, e.y - cy) > rPx) return false
                         touchActive = true
                         firing = true; invalidate(); tDown(t, false)
@@ -643,6 +743,7 @@ class GameSession(
             val m = km.macroById(elId) ?: return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    if (SystemClock.uptimeMillis() < motionGuardUntil) return false
                     if (hypot(e.x - cx, e.y - cy) > rPx) return false
                     touchActive = true
                     firing = true; invalidate(); macroPress(m)
