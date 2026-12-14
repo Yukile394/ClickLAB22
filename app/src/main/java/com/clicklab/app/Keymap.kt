@@ -87,8 +87,16 @@ class Keymap {
         const val MAX_TETIK = 8
         const val MAX_MACRO = 4
         const val MIN_CPS = 1
+        const val NORMAL_MAX_CPS = 35
+        const val GIFT_MAX_CPS = 50
         const val MAX_CPS = 99
         const val MACRO_MAX_CPS = 10
+
+        fun allowedMaxCps(): Int = when {
+            Auth.unlocked -> MAX_CPS
+            GiftCode.isActive() -> GIFT_MAX_CPS
+            else -> NORMAL_MAX_CPS
+        }
 
         fun fromJson(raw: String?): Keymap {
             val km = Keymap()
@@ -188,9 +196,12 @@ class Keymap {
         for (t in tetiks) {
             t.x = t.x.coerceIn(0f, 1f); t.y = t.y.coerceIn(0f, 1f); t.r = t.r.coerceIn(0.04f, 0.3f)
             if (t.macro != -1 && macroById(t.macro) == null) t.macro = -1
-            if (t.macro != -1) t.cps = min(t.cps, MACRO_MAX_CPS)
-            // Yetkili giriş yoksa (ve giriş durumu okunabiliyorsa) 50 ve üzeri hıza izin verme; paylaşım koduyla da aşılamaz.
-            if (t.macro == -1 && Auth.known && !Auth.unlocked) t.cps = min(t.cps, 49)
+            if (t.macro != -1) {
+                t.cps = t.cps.coerceIn(MIN_CPS, MACRO_MAX_CPS)
+            } else {
+                // Normal: max 35, Hediye kodu: max 50, Yetkili: max 99 (paylaşım koduyla da aşılamaz).
+                t.cps = t.cps.coerceIn(MIN_CPS, allowedMaxCps())
+            }
         }
         // Makroya bağlı olmayan tetik kendi halkasını kullanır; eski kayıtlarda konum yoksa varsayılan ver.
         var k = 0

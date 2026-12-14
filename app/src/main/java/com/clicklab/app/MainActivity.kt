@@ -46,46 +46,41 @@ import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
 
-/** Modern yuvarlatılmış kesik çizgili "Oyun ekle" karosu. */
+/** Sade kesik çizgili "Oyun ekle" karosu. */
 class DashTile(ctx: Context) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val r = context.dpf(18f)
-        val m = context.dpf(2f)
+        val r = context.dpf(10f)
+        val m = context.dpf(1.5f)
 
         p.style = Paint.Style.FILL
-        p.color = Color.argb(115, 31, 19, 54)
+        p.color = Color.argb(120, 22, 14, 38)
         c.drawRoundRect(m, m, w - m, h - m, r, r, p)
 
         p.style = Paint.Style.STROKE
-        p.strokeWidth = context.dpf(1.6f)
+        p.strokeWidth = context.dpf(1.2f)
         p.color = Pal.LINE
-        p.pathEffect = DashPathEffect(floatArrayOf(context.dpf(7f), context.dpf(5f)), 0f)
+        p.pathEffect = DashPathEffect(floatArrayOf(context.dpf(5f), context.dpf(4f)), 0f)
         c.drawRoundRect(m, m, w - m, h - m, r, r, p)
         p.pathEffect = null
 
-        val cy = h * 0.42f
-        p.style = Paint.Style.FILL
-        p.color = Color.argb(95, 196, 130, 255)
-        c.drawCircle(w / 2f, cy, context.dpf(17f), p)
-
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = context.dpf(2.2f)
+        val cy = h * 0.40f
+        p.strokeWidth = context.dpf(1.8f)
         p.strokeCap = Paint.Cap.ROUND
-        p.color = Pal.CREAM
-        c.drawLine(w / 2f - context.dpf(8f), cy, w / 2f + context.dpf(8f), cy, p)
-        c.drawLine(w / 2f, cy - context.dpf(8f), w / 2f, cy + context.dpf(8f), p)
+        p.color = Pal.GRAY
+        c.drawLine(w / 2f - context.dpf(7f), cy, w / 2f + context.dpf(7f), cy, p)
+        c.drawLine(w / 2f, cy - context.dpf(7f), w / 2f, cy + context.dpf(7f), p)
 
         p.style = Paint.Style.FILL
         p.typeface = condensedBold()
         p.textAlign = Paint.Align.CENTER
         p.letterSpacing = 0f
-        p.textSize = context.dpf(12.5f)
-        p.color = Pal.TEXT
-        c.drawText("Oyun ekle", w / 2f, h * 0.78f, p)
+        p.textSize = context.dpf(11f)
+        p.color = Pal.GRAY
+        c.drawText("Oyun ekle", w / 2f, h * 0.77f, p)
     }
 }
 
@@ -211,7 +206,8 @@ class MainActivity : Activity() {
         val top = if (heavy) Color.argb(165, 13, 8, 24) else Color.argb(40, 13, 8, 24)
         val bottom = if (heavy) Color.argb(242, 13, 8, 24) else Color.argb(165, 13, 8, 24)
         f.addView(SkyView(this, top, bottom, pauseAnim = fps), FrameLayout.LayoutParams(match, match))
-        content.setPadding(dp(40), dp(14), dp(40), dp(14))
+        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        content.setPadding(dp(if (isLand) 20 else 12), dp(10), dp(if (isLand) 20 else 12), dp(10))
         f.addView(content, FrameLayout.LayoutParams(match, match))
         val sp = SparkleView(this, effectsEnabled = !fps)
         f.addView(sp, FrameLayout.LayoutParams(match, match))
@@ -268,7 +264,7 @@ class MainActivity : Activity() {
         card.background = chamfer(Color.argb(250, 31, 19, 54), Pal.ACCENT, 14, 2.5f)
         card.setPadding(dp(22), dp(16), dp(22), dp(18))
         card.addView(tv("Yetkili giriş", 22f, Pal.CREAM, true).apply { typeface = pixelFont() })
-        card.addView(tv("99 CPS gibi yetkili özellikleri açar.", 13f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 12))
+        card.addView(tv("50 CPS üzeri (99 CPS'e kadar) yetkili özellikleri açar.", 13f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 12))
 
         fun field(hint: String, password: Boolean): EditText {
             val et = EditText(this)
@@ -336,7 +332,7 @@ class MainActivity : Activity() {
     private fun confirmLogout() {
         AlertDialog.Builder(this)
             .setTitle("Yetkili giriş")
-            .setMessage("Yetkili girişten çıkılsın mı? 50 CPS ve üzeri tekrar kilitlenir.")
+            .setMessage("Yetkili girişten çıkılsın mı? 50 CPS üzeri tekrar kilitlenir.")
             .setPositiveButton("Çıkış yap") { _, _ -> Auth.lock(); toast("Yetkili girişten çıkıldı."); render() }
             .setNegativeButton("Vazgeç", null)
             .show()
@@ -534,11 +530,11 @@ class MainActivity : Activity() {
 
     private fun wordmark(): View {
         val row = hbox()
-        row.addView(LogoView(this), lp(dp(32), dp(32), 0f, 0, 0, 10, 0))
+        row.addView(LogoView(this), lp(dp(26), dp(26), 0f, 0, 0, 8, 0))
         val t = TextView(this)
         t.text = "ClickLab"
         t.setTextColor(Pal.CREAM)
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
         t.typeface = pixelFont()
         row.addView(t)
         return row
@@ -734,61 +730,73 @@ class MainActivity : Activity() {
         val games = store.games()
         val sel = store.selected()
 
-        // Üst çubuk: logo sol, Hediye Kodu + Yetkili + Durum + Ayarlar sağ
+        // Üst çubuk: kompakt, taşma yapmayan yapı
         val top = hbox()
-        top.addView(wordmark())
+        top.addView(wordmark(), lp(wrap, wrap, 0f, 0, 0, 8, 0))
         top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
 
-        val giftBtn = CButton(this, if (GiftCode.isActive()) "Hediye Kodu ✓" else "Hediye Kodu", GiftCode.isActive(), 12f)
-        giftBtn.setPadding(dp(12), dp(7), dp(12), dp(10))
+        val actions = hbox()
+        val giftBtn = CButton(this, if (GiftCode.isActive()) "Hediye ✓" else "Hediye Kodu", GiftCode.isActive(), 11.5f)
+        giftBtn.setPadding(dp(10), dp(5), dp(10), dp(7))
         giftBtn.setOnClickListener { showGiftCodeDialog() }
-        top.addView(giftBtn, lp(wrap, wrap, 0f, 0, 0, 8, 0))
+        actions.addView(giftBtn, lp(wrap, dp(32), 0f, 0, 0, 6, 0))
 
-        val login = CButton(this, if (Auth.unlocked) "Yetkili ✓" else "Yetkili giriş", Auth.unlocked, 12f)
-        login.setPadding(dp(12), dp(7), dp(12), dp(10))
+        val login = CButton(this, if (Auth.unlocked) "Yetkili ✓" else "Yetkili giriş", Auth.unlocked, 11.5f)
+        login.setPadding(dp(10), dp(5), dp(10), dp(7))
         login.setOnClickListener { if (Auth.unlocked) confirmLogout() else showAuthDialog() }
-        top.addView(login, lp(wrap, wrap, 0f, 0, 0, 8, 0))
+        actions.addView(login, lp(wrap, dp(32), 0f, 0, 0, 6, 0))
 
         val status = hbox()
-        status.setPadding(dp(12), dp(6), dp(14), dp(8))
-        status.background = chamfer(Color.argb(215, 24, 15, 44), if (active) Pal.GREEN else Pal.LINE, 10, 1.5f)
-        val dot = tv("●", 12f, if (active) Pal.GREEN else Pal.DIM, false)
+        status.setPadding(dp(9), dp(4), dp(10), dp(5))
+        status.background = chamfer(Color.argb(195, 22, 14, 38), if (active) Pal.GREEN else Pal.LINE_SOFT, 8, 1.2f)
+        val dot = tv("●", 10f, if (active) Pal.GREEN else Pal.DIM, false)
         if (active && !store.fpsBoost()) pulseDot(dot)
-        status.addView(dot, lp(wrap, wrap, 0f, 0, 0, 7, 0))
-        status.addView(tv(if (active) "ClickLab açık" else "ClickLab kapalı", 13.5f, if (active) Pal.TEXT else Pal.GRAY, true))
+        status.addView(dot, lp(wrap, wrap, 0f, 0, 0, 5, 0))
+        status.addView(tv(if (active) "Açık" else "Kapalı", 12f, if (active) Pal.TEXT else Pal.GRAY, true))
         status.setOnClickListener { if (!active) go(1) }
-        top.addView(status, lp(wrap, wrap, 0f, 0, 0, 8, 0))
+        actions.addView(status, lp(wrap, dp(32), 0f, 0, 0, 6, 0))
 
-        top.addView(pixelIconButton(G.GEAR) { go(2) }, lp(dp(40), dp(42)))
+        val gear = GlyphView(this, G.GEAR, Pal.TEXT).apply {
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = chamfer(Color.argb(195, 22, 14, 38), Pal.LINE_SOFT, 8, 1.2f)
+            setOnClickListener { go(2) }
+        }
+        actions.addView(gear, lp(dp(32), dp(32)))
+
+        val actScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(actions)
+        }
+        top.addView(actScroll, lp(wrap, wrap))
         col.addView(top)
 
-        // Orta vitrin: yatay oyun kartları + "+ Oyun ekle" karosu
+        // Orta alan: kompakt yatay oyun karoları + "+ Oyun ekle"
         val centerWrap = FrameLayout(this)
         val strip = hbox()
         strip.gravity = Gravity.CENTER_VERTICAL
-        strip.setPadding(dp(4), dp(8), dp(4), dp(8))
+        strip.setPadding(dp(2), dp(4), dp(2), dp(4))
 
         val addTile = DashTile(this)
         addTile.setOnClickListener { openPicker() }
-        strip.addView(addTile, lp(dp(92), dp(92), 0f, 0, 0, 14, 0))
+        strip.addView(addTile, lp(dp(70), dp(70), 0f, 0, 0, 10, 0))
 
         for (g in games) {
             val isSel = g == sel
-            val cardSize = if (isSel) dp(112) else dp(88)
+            val cardSize = if (isSel) dp(82) else dp(68)
             val frame = FrameLayout(this)
-            frame.setPadding(dp(if (isSel) 6 else 5), dp(if (isSel) 6 else 5), dp(if (isSel) 6 else 5), dp(if (isSel) 6 else 5))
-            frame.background = if (isSel) {
-                chamferGrad(Color.argb(235, 58, 34, 98), Color.argb(235, 31, 18, 56), 16, Pal.ACCENT, 2.4f)
-            } else {
-                chamfer(Color.argb(175, 24, 15, 44), Pal.LINE_SOFT, 14, 1.2f)
-            }
+            frame.setPadding(dp(if (isSel) 4 else 3), dp(if (isSel) 4 else 3), dp(if (isSel) 4 else 3), dp(if (isSel) 4 else 3))
+            frame.background = chamfer(
+                Color.argb(if (isSel) 215 else 155, 24, 15, 44),
+                if (isSel) Pal.ACCENT else Pal.LINE_SOFT,
+                10,
+                if (isSel) 1.6f else 1f
+            )
             val icon = gameIcon(g)
-            icon.alpha = if (isSel) 1f else 0.78f
+            icon.alpha = if (isSel) 1f else 0.75f
             frame.addView(icon, FrameLayout.LayoutParams(match, match))
-            if (isSel && !store.fpsBoost()) frame.post { frame.bob(dpf(3f)) }
             frame.setOnClickListener { store.setSelected(g); render() }
             frame.setOnLongClickListener { confirmRemove(g); true }
-            strip.addView(frame, lp(cardSize, cardSize, 0f, 0, 0, 12, 0))
+            strip.addView(frame, lp(cardSize, cardSize, 0f, 0, 0, 10, 0))
         }
 
         val hs = HorizontalScrollView(this)
@@ -798,45 +806,29 @@ class MainActivity : Activity() {
         centerWrap.addView(hs, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
         col.addView(centerWrap, LinearLayout.LayoutParams(match, 0, 1f))
 
-        // Alt eylem çubuğu: seçili oyun bilgisi + büyük Oyna düğmesi
-        val dock = hbox()
-        dock.background = panel(fillAlpha = 205, stroke = Pal.LINE, cut = 16)
-        dock.setPadding(dp(18), dp(12), dp(18), dp(12))
+        // Alt satır: seçili oyun adı + kompakt Oyna düğmesi
+        val bottomBar = hbox()
+        bottomBar.background = chamfer(Color.argb(185, 20, 12, 36), Pal.LINE_SOFT, 10, 1f)
+        bottomBar.setPadding(dp(14), dp(8), dp(10), dp(8))
 
         if (sel != null) {
-            val mini = gameIcon(sel)
-            dock.addView(mini, lp(dp(42), dp(42), 0f, 0, 0, 14, 0))
-
-            val infoCol = vbox()
-            val titleTv = tv(labelOf(sel), 19f, Pal.CREAM, true).apply {
+            val titleTv = tv(labelOf(sel), 16f, Pal.CREAM, true).apply {
                 typeface = pixelFont()
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             }
-            infoCol.addView(titleTv)
-            infoCol.addView(
-                tv("Oyunda ClickLab simgesine dokun • Kaldırmak için ikona uzun bas", 12f, Pal.GRAY).apply {
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                },
-                lp(match, wrap, 0f, 0, 2, 0, 0)
-            )
-            dock.addView(infoCol, LinearLayout.LayoutParams(0, wrap, 1f))
-
-            val playBtn = CButton(this, "▶ Oyna", true, 18f)
+            bottomBar.addView(titleTv, LinearLayout.LayoutParams(0, wrap, 1f))
+            val playBtn = CButton(this, "▶ Oyna", true, 15f)
             playBtn.setOnClickListener { play(sel) }
-            dock.addView(playBtn, lp(dp(160), dp(50), 0f, 14, 0, 0, 0))
+            bottomBar.addView(playBtn, lp(dp(132), dp(42), 0f, 10, 0, 0, 0))
         } else {
-            val infoCol = vbox()
-            infoCol.addView(tv("Kitaplığın henüz boş", 17f, Pal.CREAM, true).apply { typeface = pixelFont() })
-            infoCol.addView(tv("Başlamak için bir oyun ekle ve tuş haritanı kur.", 12.5f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 0))
-            dock.addView(infoCol, LinearLayout.LayoutParams(0, wrap, 1f))
-
-            val addBtn = CButton(this, "+ Oyun ekle", true, 16f)
+            val emptyTv = tv("Başlamak için oyun ekle", 14f, Pal.GRAY, true)
+            bottomBar.addView(emptyTv, LinearLayout.LayoutParams(0, wrap, 1f))
+            val addBtn = CButton(this, "+ Oyun ekle", true, 14f)
             addBtn.setOnClickListener { openPicker() }
-            dock.addView(addBtn, lp(dp(160), dp(48), 0f, 14, 0, 0, 0))
+            bottomBar.addView(addBtn, lp(dp(132), dp(40), 0f, 10, 0, 0, 0))
         }
-        col.addView(dock, lp(match, wrap, 0f, 0, 4, 0, 0))
+        col.addView(bottomBar, lp(match, wrap))
 
         return screen(col, heavy = false)
     }
@@ -1104,7 +1096,7 @@ class MainActivity : Activity() {
         r.addView(
             settingRow(
                 if (Auth.unlocked) "Yetkili giriş açık" else "Yetkili giriş kapalı",
-                if (Auth.unlocked) "99 CPS'e kadar çıkabilirsin." else "50 CPS ve üzeri için gerekli.", authBtn
+                if (Auth.unlocked) "99 CPS'e kadar çıkabilirsin." else "50 CPS üzeri için gerekli (Normal: 35, Hediye: 50).", authBtn
             )
         )
         r.addView(sectionTitle("Hakkında"), lp(match, wrap, 0f, 0, 12, 0, 0))
@@ -1154,42 +1146,56 @@ class MainActivity : Activity() {
             .sortedBy { it.label.lowercase() }
     }
 
+    private class PickerHolder(val icon: ImageView, val name: TextView, val tag: TextView)
+
     private fun pickerView(): View {
         val all = loadApps()
         var shown: List<AppItem> = emptyList()
-        val isLand = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val availDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt() - 32
+        val cols = (availDp / 116).coerceIn(3, 6)
         val col = vbox()
 
-        // Üst çubuk: geri + başlık + sekme hapı + arama
         val top = hbox()
-        top.addView(pixelIconButton(G.BACK) { go(0) }, lp(dp(40), dp(42), 0f, 0, 0, 12, 0))
-        top.addView(tv("Oyun ekle", 22f, Pal.CREAM, true).apply { typeface = pixelFont() })
+        val backBtn = GlyphView(this, G.BACK, Pal.TEXT).apply {
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = chamfer(Color.argb(195, 22, 14, 38), Pal.LINE_SOFT, 8, 1.2f)
+            setOnClickListener { go(0) }
+        }
+        top.addView(backBtn, lp(dp(34), dp(34), 0f, 0, 0, 10, 0))
+        top.addView(tv("Oyun ekle", 18f, Pal.CREAM, true).apply { typeface = pixelFont() })
         top.addView(spacer(), LinearLayout.LayoutParams(0, 1, 1f))
 
         val tabs = hbox()
-        tabs.background = chamfer(Color.argb(215, 31, 19, 54), Pal.LINE, 9, 1.5f)
-        tabs.setPadding(dp(4), dp(4), dp(4), dp(6))
-        val tg = CButton(this, "Oyunlar", true, 12.5f)
-        val ta = CButton(this, "Tümü", false, 12.5f)
-        tg.setPadding(dp(12), dp(5), dp(12), dp(7))
-        ta.setPadding(dp(12), dp(5), dp(12), dp(7))
-        tabs.addView(tg, lp(wrap, dp(34), 0f, 0, 0, 4, 0))
-        tabs.addView(ta, lp(wrap, dp(34)))
-        top.addView(tabs, lp(wrap, wrap, 0f, 0, 0, 10, 0))
+        tabs.background = chamfer(Color.argb(195, 22, 14, 38), Pal.LINE_SOFT, 8, 1.2f)
+        tabs.setPadding(dp(3), dp(3), dp(3), dp(3))
+        val tg = CButton(this, "Oyunlar", true, 11.5f)
+        val ta = CButton(this, "Tümü", false, 11.5f)
+        tg.setPadding(dp(10), dp(4), dp(10), dp(5))
+        ta.setPadding(dp(10), dp(4), dp(10), dp(5))
+        tabs.addView(tg, lp(wrap, dp(28), 0f, 0, 0, 3, 0))
+        tabs.addView(ta, lp(wrap, dp(28)))
+        top.addView(tabs, lp(wrap, wrap, 0f, 0, 0, 8, 0))
 
         val search = EditText(this)
         search.hint = "Ara..."
         search.setHintTextColor(Pal.GRAY)
         search.setTextColor(Color.WHITE)
-        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+        search.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
         search.setSingleLine(true)
         search.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         search.imeOptions = EditorInfo.IME_ACTION_SEARCH
-        search.background = chamfer(Color.argb(220, 38, 23, 66), Pal.LINE, 9, 1.5f)
-        search.setPadding(dp(12), dp(7), dp(12), dp(7))
+        search.background = chamfer(Color.argb(195, 22, 14, 38), Pal.LINE_SOFT, 8, 1.2f)
+        search.setPadding(dp(10), dp(5), dp(10), dp(5))
         search.setText(pickerQuery)
-        top.addView(search, lp(dp(if (isLand) 190 else 130), dp(40)))
+        val searchW = if (availDp >= 520) dp(155) else dp(105)
+        top.addView(search, lp(searchW, dp(34)))
         col.addView(top)
+
+        val roundOutline = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.2f)
+            }
+        }
 
         val adapter = object : BaseAdapter() {
             override fun getCount() = shown.size
@@ -1197,43 +1203,51 @@ class MainActivity : Activity() {
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                 val item = shown[position]
-                val card = vbox()
-                card.gravity = Gravity.CENTER_HORIZONTAL
-                card.setPadding(dp(10), dp(12), dp(10), dp(10))
-                card.background = chamfer(Color.argb(195, 28, 17, 49), Pal.LINE_SOFT, 12, 1.25f)
+                val card: LinearLayout
+                val h: PickerHolder
+                if (convertView == null) {
+                    card = vbox()
+                    card.gravity = Gravity.CENTER_HORIZONTAL
+                    card.setPadding(dp(8), dp(10), dp(8), dp(8))
+                    card.background = chamfer(Color.argb(180, 22, 14, 38), Pal.LINE_SOFT, 8, 1f)
 
-                val icon = ImageView(this@MainActivity)
-                icon.setImageDrawable(item.info.loadIcon(packageManager))
-                icon.scaleType = ImageView.ScaleType.FIT_CENTER
-                icon.clipToOutline = true
-                icon.outlineProvider = object : android.view.ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: android.graphics.Outline) {
-                        outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.22f)
-                    }
+                    val icon = ImageView(this@MainActivity)
+                    icon.scaleType = ImageView.ScaleType.FIT_CENTER
+                    icon.clipToOutline = true
+                    icon.outlineProvider = roundOutline
+                    card.addView(icon, lp(dp(42), dp(42), 0f, 0, 0, 0, 6))
+
+                    val nameTv = tv("", 12f, Pal.TEXT, true)
+                    nameTv.gravity = Gravity.CENTER
+                    nameTv.maxLines = 1
+                    nameTv.ellipsize = TextUtils.TruncateAt.END
+                    card.addView(nameTv, lp(match, wrap))
+
+                    val tagTv = tv("", 10f, Pal.GRAY, true)
+                    tagTv.gravity = Gravity.CENTER
+                    card.addView(tagTv, lp(match, wrap, 0f, 0, 2, 0, 0))
+
+                    h = PickerHolder(icon, nameTv, tagTv)
+                    card.tag = h
+                } else {
+                    card = convertView as LinearLayout
+                    h = card.tag as PickerHolder
                 }
-                card.addView(icon, lp(dp(50), dp(50), 0f, 0, 0, 0, 8))
-
-                val nameTv = tv(item.label, 13f, Pal.TEXT, true)
-                nameTv.gravity = Gravity.CENTER
-                nameTv.maxLines = 2
-                nameTv.minLines = 2
-                nameTv.ellipsize = TextUtils.TruncateAt.END
-                card.addView(nameTv, lp(match, wrap))
-
-                val tagTv = tv(if (item.isGame) "Oyun" else "Uygulama", 10.5f, if (item.isGame) Pal.GREEN else Pal.GRAY, true)
-                tagTv.gravity = Gravity.CENTER
-                card.addView(tagTv, lp(match, wrap, 0f, 0, 3, 0, 0))
+                h.icon.setImageDrawable(item.info.loadIcon(packageManager))
+                h.name.text = item.label
+                h.tag.text = if (item.isGame) "Oyun" else "Uygulama"
+                h.tag.setTextColor(if (item.isGame) Pal.GREEN else Pal.GRAY)
                 return card
             }
         }
 
         val grid = GridView(this)
-        grid.numColumns = if (isLand) 5 else 3
-        grid.horizontalSpacing = dp(10)
-        grid.verticalSpacing = dp(10)
+        grid.numColumns = cols
+        grid.horizontalSpacing = dp(8)
+        grid.verticalSpacing = dp(8)
         grid.stretchMode = GridView.STRETCH_COLUMN_WIDTH
         grid.clipToPadding = false
-        grid.setPadding(0, dp(8), 0, dp(6))
+        grid.setPadding(0, dp(6), 0, dp(4))
         grid.isVerticalScrollBarEnabled = false
         grid.selector = ColorDrawable(Color.TRANSPARENT)
         grid.adapter = adapter
@@ -1241,14 +1255,14 @@ class MainActivity : Activity() {
             store.addGame(shown[position].pkg)
             go(0)
         }
-        col.addView(grid, lp(match, 0, 1f, 0, 8, 0, 0))
+        col.addView(grid, lp(match, 0, 1f, 0, 6, 0, 0))
 
         fun refresh() {
             val q = pickerQuery.trim().lowercase()
             shown = all.filter { (!pickerGames || it.isGame) && (q.isEmpty() || it.label.lowercase().contains(q)) }
             adapter.notifyDataSetChanged()
-            tg.background = if (pickerGames) chamferGrad(Pal.ACCENT, Pal.ACCENT, 8) else chamfer(Pal.PANEL, Color.TRANSPARENT, 8)
-            ta.background = if (!pickerGames) chamferGrad(Pal.ACCENT, Pal.ACCENT, 8) else chamfer(Pal.PANEL, Color.TRANSPARENT, 8)
+            tg.background = if (pickerGames) chamfer(Pal.ACCENT, Pal.ACCENT, 6) else chamfer(Color.TRANSPARENT, Color.TRANSPARENT, 6)
+            ta.background = if (!pickerGames) chamfer(Pal.ACCENT, Pal.ACCENT, 6) else chamfer(Color.TRANSPARENT, Color.TRANSPARENT, 6)
             tg.setTextColor(if (pickerGames) Pal.INK else Pal.TEXT)
             ta.setTextColor(if (!pickerGames) Pal.INK else Pal.TEXT)
         }

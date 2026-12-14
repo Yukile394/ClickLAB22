@@ -165,6 +165,7 @@ class GameSession(
         cmd.send("SCR $rot $screenW $screenH")
         cmd.send("MODE ${store.injMode()}")
         cmd.send("DEVMODE ${store.devMode()}")
+        cmd.send("MAXCPS ${Keymap.allowedMaxCps()}")
     }
 
     init {
@@ -371,10 +372,28 @@ class GameSession(
         }
     }
 
+    private fun syncCpsLimits() {
+        val maxAllowed = Keymap.allowedMaxCps()
+        cmd.send("MAXCPS $maxAllowed")
+        var changed = false
+        for (t in km.tetiks) {
+            val cap = if (t.macro != -1) Keymap.MACRO_MAX_CPS else maxAllowed
+            if (t.cps > cap) {
+                t.cps = cap
+                changed = true
+            }
+        }
+        if (changed) {
+            store.setKeymap(pkg, portrait, km)
+            refreshEls()
+        }
+    }
+
     private fun showAll() {
         registerMotionSensor()
         startEvents()
         sendScreen()
+        syncCpsLimits()
         if (editing) {
             showBar()
         } else {
@@ -1008,7 +1027,16 @@ class GameSession(
             return
         }
         when (t.mode) {
-            TMode.SERI -> cmd.send("BURST t${t.id} ${tx(t)} ${ty(t)} ${t.cps}")
+            TMode.SERI -> {
+                val cap = if (t.macro != -1) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
+                val cps = t.cps.coerceIn(Keymap.MIN_CPS, cap)
+                if (t.cps != cps) {
+                    t.cps = cps
+                    cmd.send("MAXCPS ${Keymap.allowedMaxCps()}")
+                    refreshEls()
+                }
+                cmd.send("BURST t${t.id} ${tx(t)} ${ty(t)} $cps")
+            }
             TMode.BASILI -> cmd.send("DOWN t${t.id} ${tx(t)} ${ty(t)}")
             TMode.TEK -> tap(t, 28)
             TMode.CIFT -> { tap(t, 28); handler.postDelayed({ if (masterEnabled) tap(t, 28) }, 110) }
@@ -1209,7 +1237,7 @@ class GameSession(
         if (cur != null && sheetLeft == left) return cur
         closeSheet()
         sheetLeft = left
-        val w = max(dp(370), (screenW * 0.48f).toInt())
+        val w = if (portrait) min(screenW, (screenW * 0.86f).toInt()) else min(dp(340), (screenW * 0.44f).toInt())
         val root = FrameLayout(svc)
         root.background = svc.chamferGrad(Pal.PANEL_GLASS, Color.argb(242, 13, 8, 24), 0, Pal.LINE_SOFT, 1f)
         val edge = View(svc)
@@ -1600,6 +1628,7 @@ class GameSession(
                     store.setStreamerMode(false)
                     applyStreamerOpacityToAll()
                 }
+                syncCpsLimits()
             }
         }
         updateGiftBar()
@@ -1650,8 +1679,8 @@ class GameSession(
 
         val isMacroTouch = t.macro != -1
         val cpsMax = if (isMacroTouch) Keymap.MACRO_MAX_CPS else Keymap.MAX_CPS
-        val cpsLimit = 50
-        if (isMacroTouch && t.cps > cpsMax) t.cps = cpsMax
+        val allowedCap = if (isMacroTouch) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
+        if (t.cps > allowedCap) t.cps = allowedCap
         val hz = hbox()
         hz.addView(tvw("Hız", 14f, Pal.GRAY, 0.15f), LinearLayout.LayoutParams(0, wrap(), 1f))
         val cpsText = tvw("${t.cps}", 32f)
@@ -1661,19 +1690,26 @@ class GameSession(
 
         lateinit var cpsBar: SlashBar
         fun applyCps(v: Int) {
-            t.cps = v.coerceIn(Keymap.MIN_CPS, cpsMax)
+            val curCap = if (isMacroTouch) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
+            t.cps = v.coerceIn(Keymap.MIN_CPS, curCap)
             cpsBar.set(t.cps); cpsText.text = t.cps.toString(); refreshEls()
         }
         fun requestCps(v: Int) {
+            val curCap = if (isMacroTouch) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
             val target = v.coerceIn(Keymap.MIN_CPS, cpsMax)
-            if (isMacroTouch && v > cpsMax) {
-                applyCps(cpsMax)
-                redWarn(body, "Macro en fazla $cpsMax CPS olabilir.")
+            if (isMacroTouch && v > Keymap.MACRO_MAX_CPS) {
+                applyCps(Keymap.MACRO_MAX_CPS)
+                redWarn(body, "Macro en fazla ${Keymap.MACRO_MAX_CPS} CPS olabilir.")
                 return
             }
-            if (target < cpsLimit || Auth.unlocked) { applyCps(target); return }
-            applyCps(cpsLimit - 1)
-            redWarn(body, "50 CPS ve üzeri yetkili girişe özel.")
+            if (target <= curCap) { applyCps(target); return }
+            applyCps(curCap)
+            val msg = if (GiftCode.isActive()) {
+                "Hediye kodu ile en fazla 50 CPS. 50 üzeri yetkili girişe özel."
+            } else {
+                "Normal sınır 35 CPS. Hediye koduyla 50, yetkili girişle 99 CPS."
+            }
+            redWarn(body, msg)
         }
         cpsBar = SlashBar(svc, Keymap.MIN_CPS, cpsMax, t.cps) { v -> requestCps(v) }
         val minus = glyph(G.MINUS, 38, Color.WHITE)
@@ -1688,9 +1724,10 @@ class GameSession(
         sl.addView(plus, lp(dp(38), dp(38), 0f, 10, 0, 0, 0))
         body.addView(sl, lp(match(), wrap(), 0f, 0, 6, 0, 0))
         val hint = when {
-            isMacroTouch -> "Macro dokunuşu en fazla $cpsMax CPS."
+            isMacroTouch -> "Macro dokunuşu en fazla ${Keymap.MACRO_MAX_CPS} CPS."
             Auth.unlocked -> "Yetkili giriş açık: 99 CPS'e kadar."
-            else -> "50 CPS ve üzeri yetkili girişe özel."
+            GiftCode.isActive() -> "Hediye kodu aktif: 50 CPS'e kadar."
+            else -> "Normal sınır: 35 CPS (Hediye kodu: 50, Yetkili: 99)."
         }
         body.addView(tvw(hint, 12.5f, Pal.GRAY).apply { maxLines = 1 }, lp(wrap(), wrap(), 0f, 0, 6, 0, 0))
 
