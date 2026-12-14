@@ -374,9 +374,9 @@ class MainActivity : Activity() {
         tickerHandler.postDelayed(ticker, 1000L)
 
         // Kod kullanma alanı (herkes görebilir)
-        card.addView(tv("7 kelimelik hediye kodunu gir:", 13f, Pal.GRAY), lp(match, wrap, 0f, 0, 0, 0, 6))
+        card.addView(tv("Hediye kodunu gir (en fazla 7 kelime):", 13f, Pal.GRAY), lp(match, wrap, 0f, 0, 0, 0, 6))
         val codeEt = EditText(this)
-        codeEt.hint = "örnek: ada altin bulut yildiz kaya nehir ruzgar"
+        codeEt.hint = "örnek: clicklab ozel hediye"
         codeEt.setHintTextColor(Pal.DIM)
         codeEt.setTextColor(Pal.TEXT)
         codeEt.setSingleLine(true)
@@ -421,7 +421,18 @@ class MainActivity : Activity() {
             card.addView(sep, lp(match, dp(1), 0f, 0, 8, 0, 10))
 
             card.addView(tv("Yetkili Paneli • Kod Oluştur", 14f, Pal.GOLD, true).apply { typeface = pixelFont() })
-            card.addView(tv("Süre seç ve 7 kelimelik kod üret:", 12f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 8))
+            card.addView(tv("Kod adını belirle (en fazla 7 kelime) ve süre seç:", 12f, Pal.GRAY), lp(match, wrap, 0f, 0, 2, 0, 8))
+
+            val customNameEt = EditText(this)
+            customNameEt.hint = "Kod adını yaz (en fazla 7 kelime)"
+            customNameEt.setHintTextColor(Pal.DIM)
+            customNameEt.setTextColor(Pal.TEXT)
+            customNameEt.setSingleLine(true)
+            customNameEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            customNameEt.background = chamfer(Color.argb(235, 36, 22, 62), Pal.LINE, 9, 1.5f)
+            customNameEt.setPadding(dp(12), dp(9), dp(12), dp(9))
+            customNameEt.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            card.addView(customNameEt, lp(match, wrap, 0f, 0, 0, 0, 8))
 
             var selectedDur = 0
             val durViews = ArrayList<TextView>()
@@ -459,15 +470,19 @@ class MainActivity : Activity() {
             val genBtn = CButton(this, "Kod Oluştur", true, 13f)
             val copyBtn = CButton(this, "Kopyala", false, 13f)
             genBtn.setOnClickListener {
-                val c = GiftCode.generate(selectedDur)
-                if (c != null) {
-                    genOut.text = c
-                    toast("7 kelimelik kod üretildi.")
+                val res = GiftCode.createCustom(customNameEt.text.toString(), selectedDur)
+                if (res.ok) {
+                    try { imm.hideSoftInputFromWindow(customNameEt.windowToken, 0) } catch (e: Exception) { }
+                    genOut.text = res.code
+                    customNameEt.setText("")
+                    toast(res.message)
+                } else {
+                    toast(res.message)
                 }
             }
             copyBtn.setOnClickListener {
                 val c = genOut.text.toString()
-                if (c.split(" ").size == 7) {
+                if (c.isNotBlank() && c != "Henüz kod oluşturulmadı") {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                     cm.setPrimaryClip(android.content.ClipData.newPlainText("ClickLab Gift", c))
                     toast("Kod kopyalandı.")

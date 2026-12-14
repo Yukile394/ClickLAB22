@@ -83,7 +83,7 @@ class Store(context: Context) {
     fun setInjMode(v: Int) = prefs.edit().putInt("inj_mode", v).apply()
 
     /** Oyun sırasında halka/nokta saydamlığı (%). */
-    fun opacity(): Int = prefs.getInt("opacity", 60).coerceIn(10, 100)
+    fun opacity(): Int = prefs.getInt("opacity", 60).coerceIn(0, 100)
     fun setOpacity(v: Int) = prefs.edit().putInt("opacity", v).apply()
 
     /** Deneysel: dokunmatiği yakalama (JITTR yöntemi). Varsayılan AÇIK. */

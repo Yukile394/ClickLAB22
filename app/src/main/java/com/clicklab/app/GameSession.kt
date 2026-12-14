@@ -69,14 +69,10 @@ class GameSession(
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
         WLP.FLAG_LAYOUT_IN_SCREEN or WLP.FLAG_LAYOUT_NO_LIMITS or WLP.FLAG_SPLIT_TOUCH
 
-    private fun effectiveStreamerSecure(): Boolean =
+    private fun effectiveStreamerZeroOpacity(): Boolean =
         store.streamerMode() && GiftCode.isActive()
 
-    private fun winFlags(extra: Int = 0): Int {
-        var fl = baseFlags or extra
-        if (effectiveStreamerSecure()) fl = fl or WLP.FLAG_SECURE
-        return fl
-    }
+    private fun winFlags(extra: Int = 0): Int = baseFlags or extra
 
     private val attached = HashSet<View>()
 
@@ -98,10 +94,10 @@ class GameSession(
 
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY) applyStreamerFlagsToAll()
+            if (displayId != Display.DEFAULT_DISPLAY) applyStreamerOpacityToAll()
         }
         override fun onDisplayRemoved(displayId: Int) {
-            if (displayId != Display.DEFAULT_DISPLAY) applyStreamerFlagsToAll()
+            if (displayId != Display.DEFAULT_DISPLAY) applyStreamerOpacityToAll()
         }
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == Display.DEFAULT_DISPLAY) onScreenChanged()
@@ -317,22 +313,10 @@ class GameSession(
             layoutInDisplayCutoutMode = WLP.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
 
-    private fun applyStreamerFlagsToAll() {
-        val sec = effectiveStreamerSecure()
-        fun syncView(v: View?, p: WLP?) {
-            if (v == null || p == null || !attached.contains(v)) return
-            val has = (p.flags and WLP.FLAG_SECURE) != 0
-            if (has != sec) {
-                p.flags = if (sec) (p.flags or WLP.FLAG_SECURE) else (p.flags and WLP.FLAG_SECURE.inv())
-                updWin(v, p)
-            }
-        }
-        syncView(fab, fabP)
-        syncView(sheet, sheetP)
-        bar?.let { b -> (b.tag as? WLP)?.let { syncView(b, it) } }
-        link?.let { l -> (l.tag as? WLP)?.let { syncView(l, it) } }
-        emptyCard?.let { c -> (c.tag as? WLP)?.let { syncView(c, it) } }
-        for (e in els) syncView(e, e.p)
+    private fun applyStreamerOpacityToAll() {
+        val hidden = effectiveStreamerZeroOpacity() && !editing
+        fab?.alpha = if (hidden) 0f else 1f
+        refreshEls()
     }
 
     private fun addWin(v: View, p: WLP): Boolean {
@@ -390,6 +374,7 @@ class GameSession(
         val x = if (saved != null) (saved.first * screenW).toInt() else dp(10)
         val y = if (saved != null) (saved.second * screenH).toInt() else (screenH * 0.38f).toInt()
         val p = params(size, size, x.coerceIn(0, max(0, screenW - size)), y.coerceIn(0, max(0, screenH - size)))
+        v.alpha = if (effectiveStreamerZeroOpacity() && !editing) 0f else 1f
         fab = v
         fabP = p
         if (!addWin(v, p)) { toast("Katman açılamadı: izni kontrol et."); return }
@@ -446,6 +431,7 @@ class GameSession(
         var faint = false
         var edit = false
         var ref = false
+        var lastAlpha = -1
         lateinit var p: WLP
         val pad = dp(18)
         val extra = dp(26)
@@ -466,10 +452,11 @@ class GameSession(
         private fun handleAngle(): Double = if (isRing) Math.toRadians(40.0) else Math.toRadians(140.0)
 
         override fun onDraw(c: Canvas) {
-            if (faint) return
+            val effOp = if (edit) 100 else if (effectiveStreamerZeroOpacity()) 0 else store.opacity()
+            if (faint || effOp <= 0) return
             val cx = pad + rPx
             val cy = pad + rPx
-            val a = if (edit) 255 else (store.opacity() * 255 / 100)
+            val a = (effOp * 255 / 100).coerceIn(0, 255)
             val isMacroEl = (!own && isRing) || isMacroTouch
             val refPoint = ref && !isRing
             if (!refPoint && !isMacroTouch) {
@@ -681,10 +668,12 @@ class GameSession(
         val newEdit = editing
         val newFaint = elementsHidden && !editing
         val newSel = editing && elKey(e) == selectedKey
-        var dirty = e.edit != newEdit || e.faint != newFaint || e.isSel != newSel
+        val curAlpha = if (editing) 100 else if (effectiveStreamerZeroOpacity()) 0 else store.opacity()
+        var dirty = e.edit != newEdit || e.faint != newFaint || e.isSel != newSel || e.lastAlpha != curAlpha
         e.edit = newEdit
         e.faint = newFaint
         e.isSel = newSel
+        e.lastAlpha = curAlpha
 
         if (e.own) {
             val t = km.tetikById(e.elId) ?: return
@@ -1376,7 +1365,7 @@ class GameSession(
         val grid1 = hbox()
         lateinit var opCard: LinearLayout
         opCard = tileCard("Saydamlık", "%${store.opacity()}", false) {
-            val steps = intArrayOf(20, 40, 60, 80, 100)
+            val steps = intArrayOf(0, 20, 40, 60, 80, 100)
             val cur = store.opacity()
             store.setOpacity(steps.firstOrNull { it > cur } ?: steps[0])
             refreshEls()
@@ -1440,7 +1429,8 @@ class GameSession(
             10, 1.35f
         )
         enBox.setPadding(dp(12), dp(9), dp(12), dp(9))
-        enBox.addView(GlyphView(svc, G.POWER, if (masterEnabled) Pal.GREEN else Pal.RED), lp(dp(18), dp(18), 0f, 0, 0, 8, 0))
+        val enIcon = GlyphView(svc, G.POWER, if (masterEnabled) Pal.GREEN else Pal.RED).apply { isClickable = false }
+        enBox.addView(enIcon, lp(dp(18), dp(18), 0f, 0, 0, 8, 0))
         enBox.addView(tvw(if (masterEnabled) "Enable" else "OFF", 14f, if (masterEnabled) Pal.GREEN else Pal.RED))
         enBox.setOnClickListener {
             masterEnabled = !masterEnabled
@@ -1467,10 +1457,8 @@ class GameSession(
             10, 1.35f
         )
         eyeBox.setPadding(dp(12), dp(9), dp(12), dp(9))
-        eyeBox.addView(
-            GlyphView(svc, if (eyeOn) G.EYE_OFF else G.EYE, if (eyeOn) Pal.ACCENT_HI else if (giftOk) Pal.TEXT else Pal.DIM),
-            lp(dp(20), dp(20), 0f, 0, 0, 6, 0)
-        )
+        val eyeIcon = GlyphView(svc, if (eyeOn) G.EYE_OFF else G.EYE, if (eyeOn) Pal.ACCENT_HI else if (giftOk) Pal.TEXT else Pal.DIM).apply { isClickable = false }
+        eyeBox.addView(eyeIcon, lp(dp(20), dp(20), 0f, 0, 0, 6, 0))
         eyeBox.addView(
             tvw(if (!giftOk) "Kilitli" else if (eyeOn) "Gizli" else "Görünür", 12.5f,
                 if (eyeOn) Pal.ACCENT_HI else if (giftOk) Pal.TEXT else Pal.DIM)
@@ -1482,8 +1470,8 @@ class GameSession(
             }
             val next = !store.streamerMode()
             store.setStreamerMode(next)
-            applyStreamerFlagsToAll()
-            toast(if (next) "Yayıncı Modu açık: yayın ve kayıtlarda gizli." else "Yayıncı Modu kapalı: normal görünüm.")
+            applyStreamerOpacityToAll()
+            toast(if (next) "Kayıt/Yayıncı Modu açık: saydamlık 0 uygulandı." else "Kayıt/Yayıncı Modu kapalı: normal görünüm.")
             showMenu()
         }
         ctrlRow.addView(eyeBox, lp(wrap(), dp(42)))
@@ -1509,7 +1497,7 @@ class GameSession(
                 giftText.text = "Hediye Kodu yok • Kayıt/Yayıncı Modu kilitli"
                 if (store.streamerMode()) {
                     store.setStreamerMode(false)
-                    applyStreamerFlagsToAll()
+                    applyStreamerOpacityToAll()
                 }
             }
         }

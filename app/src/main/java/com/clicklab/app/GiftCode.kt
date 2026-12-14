@@ -2,14 +2,15 @@ package com.clicklab.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONObject
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.Locale
 
 /**
- * 7 kelimelik çevrimdışı doğrulanabilen Hediye Kodu sistemi.
+ * Yetkili tarafından belirlenen özel isimli (en fazla 7 kelimelik) Hediye Kodu sistemi.
  * - Kod oluşturma yetkisi yalnızca Yetkili Giriş (Auth.unlocked) hesabındadır.
- * - Herkes 7 kelimelik kodu girip süreli Kayıt Modu ve Yayıncı Modunu açabilir.
+ * - Yetkili kendi kod adını (en fazla 7 kelime) ve süresini belirleyebilir.
+ * - Herkes kodu girip süreli Kayıt Modu ve Yayıncı Modunu açabilir.
  */
 object GiftCode {
 
@@ -26,52 +27,16 @@ object GiftCode {
         DurationOption(7, "30 Gün", 30L * 24L * 3600_000L)
     )
 
+    data class CreateResult(val ok: Boolean, val code: String, val message: String)
     data class RedeemResult(val ok: Boolean, val message: String, val durationLabel: String = "")
 
-    private const val SECRET = "ClickLab_G1ft_2026_v1_#99"
     private const val PREF_NAME = "clicklab_gift"
     private const val KEY_EXPIRES = "expires_at"
     private const val KEY_USED = "used_codes"
+    private const val KEY_CUSTOM_CODES = "custom_codes"
     private const val KEY_LAST_GEN = "last_generated"
 
     @Volatile private var prefs: SharedPreferences? = null
-    private val rng = SecureRandom()
-
-    // 256 adet kısa, yazımı kolay, benzersiz kelime (8 bit / kelime -> 7 kelime = 56 bit)
-    private val WORDS = arrayOf(
-        "ada", "ahsap", "akil", "akrep", "alev", "altin", "amber", "anem", "anka", "arazi",
-        "arda", "ari", "arma", "aslan", "atlas", "atlet", "avci", "ayaz", "ayna", "azim",
-        "badem", "bahar", "bakir", "balon", "baris", "baski", "basak", "bati", "bayir", "bekci",
-        "belge", "berk", "besin", "beyaz", "biber", "bilge", "bilet", "bina", "birim", "bitki",
-        "blok", "boga", "bora", "borc", "boya", "bozkir", "bronz", "bucak", "bugu", "bulut",
-        "burc", "buzul", "cadi", "cam", "canli", "cephe", "cesur", "cevik", "ceviz", "cicek",
-        "cift", "cizgi", "dag", "dalga", "damla", "defne", "deger", "delil", "demir", "denge",
-        "deniz", "dere", "deri", "deste", "devir", "diken", "direk", "dizi", "doga", "dogu",
-        "dolu", "donuk", "doruk", "dost", "duman", "durak", "duvar", "duygu", "duzen", "ebru",
-        "efekt", "egim", "ekip", "eklem", "ekran", "elmas", "elma", "emek", "emir", "ender",
-        "enerji", "engel", "enlem", "erdi", "erik", "erken", "esans", "eser", "esik", "eski",
-        "etki", "evren", "eylem", "fener", "ferah", "fidan", "fikir", "filiz", "firtina", "flora",
-        "fokus", "forma", "fosil", "fuar", "futbol", "galip", "garaj", "gazel", "gece", "gecit",
-        "gemi", "genc", "genis", "gercek", "geyik", "girdi", "gizem", "gok", "golge", "gonul",
-        "gorun", "gozde", "grafik", "granit", "gurur", "guzel", "haber", "hacim", "hafif", "hakim",
-        "halka", "hamle", "han", "harita", "hasat", "hava", "hayal", "hazar", "hedef", "hekim",
-        "helva", "heves", "hizli", "hobi", "horoz", "hudut", "hukuk", "hurma", "ilac", "ilham",
-        "ilke", "imza", "ince", "inci", "inme", "ipek", "irade", "isik", "isim", "islem",
-        "izci", "joker", "kablo", "kader", "kafes", "kahve", "kalem", "kalip", "kalkan", "kalp",
-        "kanal", "kanat", "kapak", "kapi", "kaptan", "karar", "kargo", "karin", "kartal", "kasir",
-        "kask", "katki", "kavak", "kaya", "kayik", "kayit", "kazan", "kekik", "kemer", "kenar",
-        "kendi", "kent", "kerem", "kesif", "keskin", "keten", "kibrit", "kilavuz", "kilic", "kilif",
-        "kilit", "kimya", "kip", "kiraz", "kirec", "kisi", "kitap", "kivam", "kiyi", "kizil",
-        "klip", "kobra", "koc", "kod", "koku", "kolay", "kolon", "komut", "konak", "konu",
-        "kopya", "koru", "kral", "krem", "kriter", "kroki", "kubbe", "kucuk", "kugu", "kule",
-        "kulup", "kum", "kumas", "kupa", "kurak", "kural"
-    )
-
-    private val WORD_TO_INDEX: Map<String, Int> by lazy {
-        HashMap<String, Int>(WORDS.size).apply {
-            for (i in WORDS.indices) put(WORDS[i], i)
-        }
-    }
 
     fun attach(ctx: Context) {
         if (prefs != null) return
@@ -88,65 +53,79 @@ object GiftCode {
             .replace('ç', 'c')
     }
 
-    private fun signBytes(b0: Int, b1: Int, b2: Int, b3: Int): IntArray {
-        val input = "$SECRET|$b0|$b1|$b2|$b3"
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        return intArrayOf(
-            digest[0].toInt() and 0xFF,
-            digest[1].toInt() and 0xFF,
-            digest[2].toInt() and 0xFF
-        )
+    private fun normalizeCode(raw: String): List<String> =
+        raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { normalizeWord(it) }
+
+    private fun loadCodes(): JSONObject {
+        val raw = prefs?.getString(KEY_CUSTOM_CODES, null) ?: return JSONObject()
+        return try { JSONObject(raw) } catch (e: Exception) { JSONObject() }
     }
 
-    /** Yalnızca Yetkili Giriş açıkken 7 kelimelik hediye kodu üretir. */
-    fun generate(durationId: Int): String? {
-        if (!Auth.unlocked) return null
+    /** Yalnızca Yetkili Giriş açıkken kendi belirlediği isimle (en fazla 7 kelime) hediye kodu oluşturur. */
+    fun createCustom(rawName: String, durationId: Int): CreateResult {
+        if (!Auth.unlocked) {
+            return CreateResult(false, "", "Kod oluşturmak için Yetkili Giriş gerekli.")
+        }
+        val words = normalizeCode(rawName)
+        if (words.isEmpty()) {
+            return CreateResult(false, "", "Kod adı boş olamaz.")
+        }
+        if (words.size > 7) {
+            return CreateResult(false, "", "Kod adı en fazla 7 kelime olabilir (${words.size}/7).")
+        }
         val opt = DURATIONS.firstOrNull { it.id == durationId } ?: DURATIONS[0]
-        val b0 = opt.id and 0xFF
-        val b1 = rng.nextInt(256)
-        val b2 = rng.nextInt(256)
-        val b3 = rng.nextInt(256)
-        val sig = signBytes(b0, b1, b2, b3)
-        val code = listOf(
-            WORDS[b0], WORDS[b1], WORDS[b2], WORDS[b3],
-            WORDS[sig[0]], WORDS[sig[1]], WORDS[sig[2]]
-        ).joinToString(" ")
-        prefs?.edit()?.putString(KEY_LAST_GEN, code)?.apply()
-        return code
+        val displayCode = rawName.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+        val canonical = words.joinToString(" ")
+        val p = prefs ?: return CreateResult(false, "", "Depolama hazır değil.")
+
+        val codes = loadCodes()
+        val entry = JSONObject()
+        entry.put("ms", opt.ms)
+        entry.put("label", opt.label)
+        codes.put(canonical, entry)
+
+        // Aynı isimle yeniden oluşturulduysa önceki kullanım kilidini kaldır ki tekrar kullanılabilsin
+        val codeHash = sha256(canonical)
+        val used = HashSet(p.getStringSet(KEY_USED, emptySet()) ?: emptySet())
+        used.remove(codeHash)
+
+        p.edit()
+            .putString(KEY_CUSTOM_CODES, codes.toString())
+            .putStringSet(KEY_USED, used)
+            .putString(KEY_LAST_GEN, displayCode)
+            .apply()
+
+        return CreateResult(true, displayCode, "${opt.label} süreli \"$displayCode\" kodu oluşturuldu.")
     }
 
     fun lastGenerated(): String = prefs?.getString(KEY_LAST_GEN, "") ?: ""
 
     fun redeem(rawCode: String): RedeemResult {
-        val parts = rawCode.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.map { normalizeWord(it) }
-        if (parts.size != 7) {
-            return RedeemResult(false, "Hediye kodu tam 7 kelimeden oluşmalıdır (${parts.size}/7).")
+        val parts = normalizeCode(rawCode)
+        if (parts.isEmpty() || parts.size > 7) {
+            return RedeemResult(false, "Hediye kodu 1 ile 7 kelime arasında olmalıdır.")
         }
-        val idx = IntArray(7)
-        for (i in 0 until 7) {
-            val v = WORD_TO_INDEX[parts[i]]
-                ?: return RedeemResult(false, "Geçersiz kelime: \"${parts[i]}\".")
-            idx[i] = v
-        }
-        val sig = signBytes(idx[0], idx[1], idx[2], idx[3])
-        if (idx[4] != sig[0] || idx[5] != sig[1] || idx[6] != sig[2]) {
-            return RedeemResult(false, "Hediye kodu doğrulanamadı.")
-        }
-        val opt = DURATIONS.firstOrNull { it.id == idx[0] }
-            ?: return RedeemResult(false, "Bilinmeyen kod süresi.")
-
         val canonical = parts.joinToString(" ")
-        val codeHash = sha256(canonical)
         val p = prefs ?: return RedeemResult(false, "Depolama hazır değil.")
+
+        val codes = loadCodes()
+        val entry = codes.optJSONObject(canonical)
+            ?: return RedeemResult(false, "Geçersiz hediye kodu.")
+
+        val codeHash = sha256(canonical)
         val used = p.getStringSet(KEY_USED, emptySet()) ?: emptySet()
         if (codeHash in used) {
             return RedeemResult(false, "Bu hediye kodu daha önce kullanıldı.")
         }
 
+        val ms = entry.optLong("ms", 0L)
+        val label = entry.optString("label", "")
+        if (ms <= 0L) return RedeemResult(false, "Geçersiz kod süresi.")
+
         val now = System.currentTimeMillis()
         val curExp = p.getLong(KEY_EXPIRES, 0L)
         val baseTime = if (curExp > now) curExp else now
-        val newExp = baseTime + opt.ms
+        val newExp = baseTime + ms
 
         val newUsed = HashSet(used)
         newUsed.add(codeHash)
@@ -155,7 +134,7 @@ object GiftCode {
             .putStringSet(KEY_USED, newUsed)
             .apply()
 
-        return RedeemResult(true, "${opt.label} süreli Hediye Kodu aktif edildi!", opt.label)
+        return RedeemResult(true, "$label süreli Hediye Kodu aktif edildi!", label)
     }
 
     fun remainingMs(): Long {
