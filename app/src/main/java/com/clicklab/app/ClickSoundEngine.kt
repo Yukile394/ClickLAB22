@@ -5,12 +5,12 @@ import android.media.AudioAttributes
 import android.media.SoundPool
 import android.util.Log
 import java.util.concurrent.ThreadLocalRandom
-import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 4 özgün, sıfır-MP3-gecikmeli PCM WAV dosyasını önceden yükleyen ve her tıklamada
- * 1-e-1 senkronize çalan SoundPool motoru.
- * - Yapay yavaşlatma veya tıklama atlama (throttling) YOK.
+ * Gerçek kayıtlardan türetilmiş sesleri çalan SoundPool motoru.
+ * - Tek tıklama: single_click kaydı.
+ * - Hızlı tıklama: click_sound kaydından kesilmiş 21 tek-tıklama dilimi, her tıklamaya kendi dilimi çalar
+ *   (ClickSoundMath.plan karar verir; tıklama atlanmaz, yapay yavaşlatma yoktur).
  * - CoreService.onCreate() içinde preload edilir ve sessiz warm-up yapılır.
  */
 class ClickSoundEngine private constructor(context: Context) {
@@ -18,11 +18,30 @@ class ClickSoundEngine private constructor(context: Context) {
     companion object {
         private const val TAG = "ClickSound"
 
+        /** Index 0 = tek tıklama, 1..BURST_COUNT = hızlı tıklama dilimleri (kayıt sırasıyla). */
         private val RES_IDS = intArrayOf(
-            R.raw.click_sound_1,
-            R.raw.click_sound_2,
-            R.raw.click_sound_3,
-            R.raw.click_sound_4
+            R.raw.click_single,
+            R.raw.click_burst_01,
+            R.raw.click_burst_02,
+            R.raw.click_burst_03,
+            R.raw.click_burst_04,
+            R.raw.click_burst_05,
+            R.raw.click_burst_06,
+            R.raw.click_burst_07,
+            R.raw.click_burst_08,
+            R.raw.click_burst_09,
+            R.raw.click_burst_10,
+            R.raw.click_burst_11,
+            R.raw.click_burst_12,
+            R.raw.click_burst_13,
+            R.raw.click_burst_14,
+            R.raw.click_burst_15,
+            R.raw.click_burst_16,
+            R.raw.click_burst_17,
+            R.raw.click_burst_18,
+            R.raw.click_burst_19,
+            R.raw.click_burst_20,
+            R.raw.click_burst_21
         )
 
         @Volatile private var shared: ClickSoundEngine? = null
@@ -60,8 +79,8 @@ class ClickSoundEngine private constructor(context: Context) {
         private set
     private var errorLogged = false
 
-    @Volatile private var lastVariation = -1
-    private val burstCounter = AtomicLong(0L)
+    private val tracker = ClickSoundMath.Tracker()
+    private val planLock = Any()
 
     private val activeStreams = IntArray(ClickSoundMath.MAX_STREAMS)
     private var streamCursor = 0
@@ -130,23 +149,21 @@ class ClickSoundEngine private constructor(context: Context) {
         val sp = pool ?: return
         if (loadedCount <= 0) return
 
-        val randUnit = ThreadLocalRandom.current().nextDouble()
-        var idx = ClickSoundMath.selectVariation(lastVariation, randUnit)
-        if (!loaded[idx]) {
-            val fallback = loaded.indexOfFirst { it }
-            if (fallback < 0) return
-            idx = fallback
+        val plan = synchronized(planLock) {
+            val rnd = ThreadLocalRandom.current()
+            ClickSoundMath.plan(tracker, t0Ns, targetCps, volumePercent, rnd.nextDouble(), rnd.nextDouble())
         }
-        lastVariation = idx
+        if (plan.gain <= 0f) return
 
+        var idx = if (plan.single) 0 else 1 + plan.slice
+        if (idx !in loaded.indices || !loaded[idx]) {
+            idx = if (loaded[0]) 0 else loaded.indexOfFirst { it }
+            if (idx < 0) return
+        }
         val sid = soundIds[idx]
         if (sid == 0) return
 
-        val step = burstCounter.getAndIncrement()
-        val params = ClickSoundMath.computePlaybackParams(targetCps, isTrigger, step, volumePercent)
-        if (params.gain <= 0f) return
-
-        val streamId = sp.play(sid, params.gain, params.gain, 1, 0, params.rate)
+        val streamId = sp.play(sid, plan.gain, plan.gain, 1, 0, plan.rate)
         if (streamId != 0) {
             synchronized(streamLock) {
                 val prev = activeStreams[streamCursor]
