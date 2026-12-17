@@ -81,6 +81,7 @@ class ClickSoundEngine private constructor(context: Context) {
 
     private val tracker = ClickSoundMath.Tracker()
     private val planLock = Any()
+    private val gate = ClickSoundMath.Gate()
 
     private val activeStreams = IntArray(ClickSoundMath.MAX_STREAMS)
     private var streamCursor = 0
@@ -150,8 +151,9 @@ class ClickSoundEngine private constructor(context: Context) {
         if (loadedCount <= 0) return
 
         val plan = synchronized(planLock) {
+            if (!gate.allow(isTrigger, t0Ns)) return
             val rnd = ThreadLocalRandom.current()
-            ClickSoundMath.plan(tracker, t0Ns, targetCps, volumePercent, rnd.nextDouble(), rnd.nextDouble())
+            ClickSoundMath.plan(tracker, t0Ns, targetCps, volumePercent, rnd.nextDouble(), rnd.nextDouble(), rnd.nextDouble())
         }
         if (plan.gain <= 0f) return
 

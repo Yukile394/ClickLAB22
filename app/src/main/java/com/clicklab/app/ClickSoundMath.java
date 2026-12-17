@@ -28,6 +28,14 @@ public final class ClickSoundMath {
     /** Above this click rate the gain is lowered so overlapping clicks do not stack into distortion. */
     public static final double DENSITY_KNEE_CPS = 10.0;
 
+    /** Trigger sound is capped below 12 clicks/s: at least this many ms between two trigger sounds (1000/12 + margin). */
+    public static final double TRIGGER_MIN_SOUND_GAP_MS = 85.0;
+    /** While a macro clicks, trigger sounds are muted; the mute window follows the macro's own click interval. */
+    public static final double MACRO_PRIORITY_MIN_MS = 350.0;
+    public static final double MACRO_PRIORITY_MAX_MS = 900.0;
+    /** Random pitch spread of the played sample (+-), removes the "same recording every time" feel. */
+    public static final double RATE_SPREAD = 0.03;
+
     public static final double UNSET = Double.NaN;
     public static final boolean DEBUG_TIMING_LOG = false;
 
@@ -56,6 +64,40 @@ public final class ClickSoundMath {
         public int burstRun() { return burstRun; }
     }
 
+    /**
+     * Decides which dispatched clicks may make a sound.
+     *  - macro clicks always do;
+     *  - trigger clicks are muted while a macro is active, and are capped below 12 sounds per second.
+     * Not thread-safe: callers synchronize.
+     */
+    public static final class Gate {
+        private long lastMacroNs = Long.MIN_VALUE;
+        private double macroGapMs = 0.0;
+        private long lastTriggerNs = Long.MIN_VALUE;
+
+        public boolean allow(boolean isTrigger, long nowNs) {
+            if (!isTrigger) {
+                double gap = (lastMacroNs == Long.MIN_VALUE) ? 0.0 : (nowNs - lastMacroNs) / 1.0e6;
+                macroGapMs = (gap > 0.0 && gap < 1000.0) ? gap : 0.0;
+                lastMacroNs = nowNs;
+                return true;
+            }
+            if (lastMacroNs != Long.MIN_VALUE) {
+                double since = (nowNs - lastMacroNs) / 1.0e6;
+                double window = macroGapMs > 0.0
+                    ? Math.max(MACRO_PRIORITY_MIN_MS, Math.min(MACRO_PRIORITY_MAX_MS, 2.2 * macroGapMs))
+                    : 450.0;
+                if (since < window) return false;
+            }
+            if (lastTriggerNs != Long.MIN_VALUE) {
+                double since = (nowNs - lastTriggerNs) / 1.0e6;
+                if (since >= 0.0 && since < TRIGGER_MIN_SOUND_GAP_MS) return false;
+            }
+            lastTriggerNs = nowNs;
+            return true;
+        }
+    }
+
     public static boolean shouldPlaySound(double targetCps) {
         return !Double.isNaN(targetCps) && !Double.isInfinite(targetCps) && targetCps > 0.0;
     }
@@ -80,12 +122,13 @@ public final class ClickSoundMath {
 
     /**
      * Decides what to play for a click dispatched at {@code nowNs} (System.nanoTime() clock).
-     * rand1/rand2 are uniform values in [0,1).
+     * rand1..rand3 are uniform values in [0,1).
      */
-    public static Plan plan(Tracker t, long nowNs, double targetCps, int volumePercent, double rand1, double rand2) {
+    public static Plan plan(Tracker t, long nowNs, double targetCps, int volumePercent, double rand1, double rand2, double rand3) {
         float base = volumeToGain(volumePercent);
         if (base <= 0.0f || !shouldPlaySound(targetCps)) return new Plan(true, 0, 1.0f, 0.0f);
-        double r1 = unit(rand1), r2 = unit(rand2);
+        double r1 = unit(rand1), r2 = unit(rand2), r3 = unit(rand3);
+        float jitter = (float) (1.0 + RATE_SPREAD * (2.0 * r3 - 1.0));
 
         double gapMs = (t.lastNs == Long.MIN_VALUE) ? Double.POSITIVE_INFINITY : (nowNs - t.lastNs) / 1.0e6;
         if (gapMs < 0.0) gapMs = Double.POSITIVE_INFINITY;
@@ -95,8 +138,7 @@ public final class ClickSoundMath {
             t.burstRun = 0;
             t.emaIntervalMs = Double.NaN;
             float g = (float) (base * (0.95 + 0.10 * r1));
-            float rate = (float) (0.99 + 0.02 * r2);
-            return new Plan(true, 0, rate, Math.min(1.0f, g));
+            return new Plan(true, 0, jitter, Math.min(1.0f, g));
         }
 
         t.emaIntervalMs = Double.isNaN(t.emaIntervalMs) ? gapMs : 0.6 * t.emaIntervalMs + 0.4 * gapMs;
@@ -116,6 +158,6 @@ public final class ClickSoundMath {
         double cps = t.estimatedCps();
         double density = cps > DENSITY_KNEE_CPS ? Math.sqrt(DENSITY_KNEE_CPS / cps) : 1.0;
         float g = (float) (base * density * (0.96 + 0.08 * r1));
-        return new Plan(false, next, 1.0f, Math.max(0.0f, Math.min(1.0f, g)));
+        return new Plan(false, next, jitter, Math.max(0.0f, Math.min(1.0f, g)));
     }
 }
