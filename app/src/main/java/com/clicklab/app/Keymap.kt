@@ -76,7 +76,7 @@ class Macro(
     var x: Float,
     var y: Float,
     var r: Float,
-    var cps: Int = Keymap.MACRO_MAX_CPS,
+    var cps: Int = ClickSoundMath.MACRO_DEFAULT_CPS,
     var tx: Float = -1f,
     var ty: Float = -1f,
     var tr: Float = 0.09f
@@ -118,7 +118,7 @@ class Keymap {
                             j.optDouble("x", 0.2).toFloat(),
                             j.optDouble("y", 0.5).toFloat(),
                             j.optDouble("r", 0.1).toFloat(),
-                            j.optInt("cps", MACRO_MAX_CPS).coerceIn(MIN_CPS, MACRO_MAX_CPS),
+                            ClickSoundMath.resolveDefaultCps(if (j.has("cps")) j.optInt("cps") else null, ClickSoundMath.MACRO_DEFAULT_CPS, MIN_CPS, MACRO_MAX_CPS),
                             j.optDouble("tx", -1.0).toFloat(),
                             j.optDouble("ty", -1.0).toFloat(),
                             j.optDouble("tr", 0.09).toFloat()
@@ -131,7 +131,7 @@ class Keymap {
                     km.tetiks.add(
                         Tetik(
                             j.getInt("i"), j.optString("n", "Tetik"), j.optInt("md", TMode.SERI),
-                            j.optInt("c", 25).coerceIn(MIN_CPS, MAX_CPS), j.optDouble("x", 0.8).toFloat(),
+                            ClickSoundMath.resolveDefaultCps(if (j.has("c")) j.optInt("c") else null, ClickSoundMath.TRIGGER_DEFAULT_CPS, MIN_CPS, MAX_CPS), j.optDouble("x", 0.8).toFloat(),
                             j.optDouble("y", 0.3).toFloat(), j.optDouble("r", 0.09).toFloat(), j.optInt("m", -1),
                             j.optDouble("rx", -1.0).toFloat(), j.optDouble("ry", -1.0).toFloat(),
                             j.optDouble("rr", 0.1).toFloat()

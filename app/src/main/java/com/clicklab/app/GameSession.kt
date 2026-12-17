@@ -72,7 +72,7 @@ class GameSession(
     private var focusHeld = false
     @Volatile private var masterEnabled = true
     @Volatile private var clickSoundsEnabled = false
-    private val soundEngine by lazy { ClickSoundEngine(svc) }
+    private val soundEngine = ClickSoundEngine(svc)
     private val toggled = HashSet<Int>()
 
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
@@ -1020,9 +1020,9 @@ class GameSession(
     private fun ty(t: Tetik): Int = (t.y * screenH).toInt()
 
     /** Macro ve tetikten gerçekten gönderilen her tıklama için ortak ses tetikleyicisi. */
-    private fun onClickDispatched(targetCps: Double) {
+    private fun onClickDispatched(targetCps: Double, t0Ns: Long = System.nanoTime()) {
         if (!clickSoundsEnabled || !masterEnabled) return
-        soundEngine.playForCps(targetCps, clickSoundsEnabled, Auth.unlocked)
+        soundEngine.playForCps(targetCps, clickSoundsEnabled, Auth.unlocked, t0Ns)
     }
 
     private fun tap(t: Tetik, holdMs: Int) {
@@ -1205,7 +1205,8 @@ class GameSession(
         val id = km.nextTetikId()
         val n = km.tetiks.size
         val t = Tetik(
-            id, "Tetik $id", TMode.SERI, 16,
+            id, "Tetik $id", TMode.SERI,
+            ClickSoundMath.resolveDefaultCps(null, ClickSoundMath.TRIGGER_DEFAULT_CPS, Keymap.MIN_CPS, Keymap.allowedMaxCps()),
             (0.5f + (n % 4) * 0.06f).coerceAtMost(0.9f), (0.42f + (n / 4) * 0.1f).coerceAtMost(0.9f), 0.09f, -1,
             (0.86f - (n % 3) * 0.13f).coerceIn(0.05f, 0.95f), (0.62f - (n / 3) * 0.2f).coerceIn(0.1f, 0.9f), 0.1f
         )
@@ -1222,7 +1223,7 @@ class GameSession(
         val m = Macro(
             id, "Macro", TMode.SERI, true,
             (0.18f + n * 0.06f).coerceIn(0.1f, 0.85f), (0.56f - n * 0.06f).coerceIn(0.15f, 0.85f), 0.09f,
-            Keymap.MACRO_MAX_CPS,
+            ClickSoundMath.resolveDefaultCps(null, ClickSoundMath.MACRO_DEFAULT_CPS, Keymap.MIN_CPS, Keymap.MACRO_MAX_CPS),
             (0.48f + (n % 3) * 0.07f).coerceIn(0.1f, 0.9f), (0.44f + (n / 3) * 0.1f).coerceIn(0.1f, 0.9f), 0.09f
         )
         km.macros.add(m)

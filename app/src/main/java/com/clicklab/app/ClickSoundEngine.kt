@@ -9,37 +9,25 @@ import android.util.Log
 import java.util.Locale
 
 /**
- * Dört tıklama sesini açılışta bir kez belleğe yükleyen, bloklamayan SoundPool motoru.
- * - Tıklama yolunda diske veya çözücüye asla dokunmaz.
- * - MAX_STREAMS (8) ses havuzuyla üst üste binen sesleri destekler; dolduğunda en eski/düşük öncelikli ses kesilir.
- * - Hata durumunda "kullanılamıyor" durumuna geçer, tek kez log yazar, çökmez.
+ * Tek sesli (click_sound_2.wav), açılışta yüklenen ve sessiz ısınma (warm-up) yapan SoundPool motoru.
+ * - Ses 1, 3 ve 4 belleğe yüklenmez ve çalınmaz; dosyalar diskte korunur.
+ * - MAX_STREAMS (8) ses havuzuyla üst üste binmeyi destekler; dolduğunda en eski sesi durdurur.
+ * - Tıklama veya render iş parçacığında bloklamaz; diske veya çözücüye asla dokunmaz.
  */
 class ClickSoundEngine(
     context: Context,
-    private val resIds: IntArray = DEFAULT_RES_IDS
+    private val resId: Int = DEFAULT_RES_ID
 ) {
     companion object {
         private const val TAG = "ClickSound"
-
-        /**
-         * Dosya eşleştirmesi (yüklenen dosyalar değiştirilmeden res/raw içine kopyalandı):
-         * 1 -> click_sound_1.mp3 (4153.47 ms, örtüşme CPS: 0.24)
-         * 2 -> click_sound_2.wav (4109.93 ms, örtüşme CPS: 0.24)
-         * 3 -> click_sound_3.mp3 (130.61 ms, örtüşme CPS: 7.66)
-         * 4 -> click_sound_4.wav (100.00 ms, örtüşme CPS: 10.00)
-         */
-        val DEFAULT_RES_IDS = intArrayOf(
-            R.raw.click_sound_1,
-            R.raw.click_sound_2,
-            R.raw.click_sound_3,
-            R.raw.click_sound_4
-        )
+        /** Eski tabloda 5 CPS'e karşılık gelen ses 2 (click_sound_2.wav). */
+        val DEFAULT_RES_ID: Int = R.raw.click_sound_2
     }
 
     private val appCtx = context.applicationContext
     private var pool: SoundPool? = null
-    private val soundIds = IntArray(4)
-    private val loaded = BooleanArray(4)
+    private var soundId: Int = 0
+    @Volatile private var loaded = false
 
     @Volatile private var released = false
     @Volatile var unavailable = false
@@ -61,16 +49,12 @@ class ClickSoundEngine(
         unavailableReason = reason
         if (!errorLogged) {
             errorLogged = true
-            Log.w(TAG, "Tıklama sesleri kullanılamıyor: $reason")
+            Log.w(TAG, "Tıklama sesi kullanılamıyor: $reason")
         }
         release()
     }
 
     private fun initPool() {
-        if (resIds.size != 4) {
-            markUnavailable("4 ses kaynağı gerekli (bulunan: ${resIds.size})")
-            return
-        }
         try {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_GAME)
@@ -81,34 +65,32 @@ class ClickSoundEngine(
                 .setAudioAttributes(attrs)
                 .build()
             pool = sp
-            sp.setOnLoadCompleteListener { _, sampleId, status ->
-                if (released) return@setOnLoadCompleteListener
-                val idx = soundIds.indexOf(sampleId)
-                if (idx < 0) return@setOnLoadCompleteListener
+            sp.setOnLoadCompleteListener { poolRef, sampleId, status ->
+                if (released || sampleId != soundId) return@setOnLoadCompleteListener
                 if (status != 0) {
-                    markUnavailable("Ses #$idx yüklenemedi (status=$status)")
+                    markUnavailable("${ClickSoundMath.CLICK_SOUND_FILE} yüklenemedi (status=$status)")
                 } else {
-                    loaded[idx] = true
+                    loaded = true
+                    // İlk tıklamada SoundPool/AudioFlinger uyanma gecikmesini azaltmak için sessiz ısınma çağrısı.
+                    poolRef.play(sampleId, 0f, 0f, 0, 0, 1.0f)
                 }
             }
-            for (i in 0 until 4) {
-                logSampleDuration(i, resIds[i])
-                val sid = sp.load(appCtx, resIds[i], 1)
-                if (sid == 0) {
-                    markUnavailable("Ses #$i kaynağı yüklenemedi")
-                    return
-                }
-                soundIds[i] = sid
+            logSampleInfo(resId)
+            val sid = sp.load(appCtx, resId, 1)
+            if (sid == 0) {
+                markUnavailable("${ClickSoundMath.CLICK_SOUND_FILE} kaynağı yüklenemedi")
+                return
             }
+            soundId = sid
         } catch (t: Throwable) {
             markUnavailable("Ses havuzu başlatılamadı: ${t.message ?: t.javaClass.simpleName}")
         }
     }
 
-    private fun logSampleDuration(idx: Int, resId: Int) {
+    private fun logSampleInfo(targetResId: Int) {
         val mmr = MediaMetadataRetriever()
         try {
-            val uri = Uri.parse("android.resource://${appCtx.packageName}/$resId")
+            val uri = Uri.parse("android.resource://${appCtx.packageName}/$targetResId")
             mmr.setDataSource(appCtx, uri)
             val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val durMs = durStr?.toDoubleOrNull() ?: ClickSoundMath.UNSET
@@ -118,15 +100,18 @@ class ClickSoundEngine(
                     TAG,
                     String.format(
                         Locale.ROOT,
-                        "Ses %d yüklendi: süre=%.2fms, üst üste binme eşiği=%.2f CPS",
-                        idx + 1, durMs, overlap
+                        "%s yüklendi: süre=%.2fms, örtüşme eşiği=%.2f CPS, ölçülmüş başlangıç sessizliği(-40dBFS)=%.2fms",
+                        ClickSoundMath.CLICK_SOUND_FILE,
+                        durMs,
+                        overlap,
+                        ClickSoundMath.MEASURED_LEADING_SILENCE_MS
                     )
                 )
             } else {
-                Log.i(TAG, "Ses ${idx + 1} yüklendi: süre=bilinmiyor")
+                Log.i(TAG, "${ClickSoundMath.CLICK_SOUND_FILE} yüklendi: süre=bilinmiyor")
             }
         } catch (e: Exception) {
-            Log.i(TAG, "Ses ${idx + 1} süresi okunamadı: ${e.javaClass.simpleName}")
+            Log.i(TAG, "${ClickSoundMath.CLICK_SOUND_FILE} süresi okunamadı: ${e.javaClass.simpleName}")
         } finally {
             try { mmr.release() } catch (e: Exception) { }
         }
@@ -136,24 +121,40 @@ class ClickSoundEngine(
      * Tıklama başarıyla gönderildikten sonra çağrılır.
      * - Kapalı veya yetkisizse tek bir ucuz bayrak kontrolü yapıp çıkar.
      * - O(1), bloklamayan çağrı.
+     * - t0Ns: tıklamanın gönderildiği monotonik zaman (System.nanoTime()).
      */
-    fun playForCps(targetCps: Double, enabled: Boolean, authorized: Boolean) {
+    fun playForCps(
+        targetCps: Double,
+        enabled: Boolean,
+        authorized: Boolean,
+        t0Ns: Long = System.nanoTime()
+    ) {
         if (!enabled || !authorized || unavailable || released) return
-        val tier = ClickSoundMath.selectSoundTier(targetCps)
-        if (tier <= 0 || tier > 4) return
-        val idx = tier - 1
-        if (!loaded[idx]) return
+        if (!ClickSoundMath.shouldPlaySound(targetCps)) return
+        if (!loaded) return
         val sp = pool ?: return
-        val sid = soundIds[idx]
+        val sid = soundId
         if (sid == 0) return
 
         val gain = ClickSoundMath.SHARED_GAIN
         val streamId = sp.play(sid, gain, gain, 1, 0, 1.0f)
+        val t1Ns = System.nanoTime()
+        if (ClickSoundMath.DEBUG_TIMING_LOG) {
+            // Android SoundPool donanım çıkış zaman damgası (t2) sunmaz; dürüstçe N/A raporlanır.
+            val dtUs = (t1Ns - t0Ns) / 1000.0
+            Log.d(
+                TAG,
+                String.format(
+                    Locale.ROOT,
+                    "TIMING cps=%.1f t0=%d t1=%d t1-t0=%.1fµs t2=N/A(SoundPool)",
+                    targetCps, t0Ns, t1Ns, dtUs
+                )
+            )
+        }
         if (streamId != 0) {
             synchronized(streamLock) {
                 val prev = activeStreams[streamCursor]
                 if (prev != 0) {
-                    // Havuz dolduğunda en eski sesi temizle (SoundPool ayrıca maxStreams sınırını da uygular).
                     sp.stop(prev)
                 }
                 activeStreams[streamCursor] = streamId
@@ -166,6 +167,8 @@ class ClickSoundEngine(
     fun release() {
         if (released) return
         released = true
+        loaded = false
+        soundId = 0
         val sp = pool
         pool = null
         if (sp != null) {
@@ -175,10 +178,6 @@ class ClickSoundEngine(
         synchronized(streamLock) {
             for (i in activeStreams.indices) activeStreams[i] = 0
             streamCursor = 0
-        }
-        for (i in loaded.indices) {
-            loaded[i] = false
-            soundIds[i] = 0
         }
     }
 }

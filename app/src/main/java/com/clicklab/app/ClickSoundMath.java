@@ -1,68 +1,69 @@
 package com.clicklab.app;
 
 /**
- * CPS'e bağlı tıklama sesi için tek, adlandırılmış, düzenlenebilir yapılandırma
- * ve saf (işletim sistemi/Android bağımsız) matematik fonksiyonları.
+ * Click Sounds v2 için tek, adlandırılmış, düzenlenebilir yapılandırma
+ * ve saf (işletim sistemi/Android bağımsız) fonksiyonlar.
  */
 public final class ClickSoundMath {
 
     private ClickSoundMath() {}
 
-    /** Varsayılan eşikler: (0, 2) -> 1, [2, 6) -> 2, [6, 12) -> 3, >= 12 -> 4. */
-    public static final double TIER_2_MIN_CPS = 2.0;
-    public static final double TIER_3_MIN_CPS = 6.0;
-    public static final double TIER_4_MIN_CPS = 12.0;
+    /** Kullanılan tek ses dosyası (eski ses 2). */
+    public static final String CLICK_SOUND_FILE = "click_sound_2.wav";
+
+    /** Ölçülmüş başlangıç sessizliği (-40 dBFS eşiği, dosya değiştirilmeden ölçüldü). */
+    public static final double MEASURED_LEADING_SILENCE_MS = 96.94;
+
+    /** Varsayılan hedef CPS değerleri (yalnızca kayıtlı değer yoksa uygulanır). */
+    public static final int MACRO_DEFAULT_CPS = 5;
+    public static final int TRIGGER_DEFAULT_CPS = 7;
 
     /** Aynı anda çalabilen maksimum üst üste ses sayısı (kalibre edilmemiş başlangıç değeri). */
     public static final int MAX_STREAMS = 8;
 
-    /** Dört ses için ortak kazanç (0.0f - 1.0f). */
+    /** Ortak kazanç sabiti (0.0f - 1.0f). */
     public static final float SHARED_GAIN = 0.85f;
 
-    /** Hata ayıklama zamanlama istatistiği logu (varsayılan KAPALI). */
-    public static final boolean DEBUG_TIMING_LOG = false;
-
-    /** İstatistik penceresi boyutu (son N tıklama). */
-    public static final int STATS_WINDOW = 50;
-
-    /** Ayarlanmamış değer işareti (gerçek 0'dan ayırt edilir). */
+    /** Ayarlanmamış double değeri işareti (gerçek 0.0'dan ayırt edilir). */
     public static final double UNSET = Double.NaN;
 
     /**
-     * Hedef CPS değerine göre 1..4 arası ses seviyesini döndürür.
-     * Geçersiz değerlerde (NaN, sonsuz, 0 veya negatif) 0 (ses yok) döndürür.
+     * İsteğe bağlı çıkış gecikmesi telafisi (ms).
+     * Varsayılan: ayarlanmamış (Double.NaN). Yalnızca ölçülmüş bir değerle doldurulmalıdır.
      */
-    public static int selectSoundTier(double targetCps) {
-        if (Double.isNaN(targetCps) || Double.isInfinite(targetCps) || targetCps <= 0.0) {
-            return 0;
-        }
-        if (targetCps < TIER_2_MIN_CPS) {
-            return 1;
-        }
-        if (targetCps < TIER_3_MIN_CPS) {
-            return 2;
-        }
-        if (targetCps < TIER_4_MIN_CPS) {
-            return 3;
-        }
-        return 4;
+    public static final double OUTPUT_LATENCY_COMPENSATION_MS = UNSET;
+
+    /** Hata ayıklama zamanlama logu (t0/t1 ve aralık istatistiği, varsayılan KAPALI). */
+    public static final boolean DEBUG_TIMING_LOG = false;
+
+    /** İstatistik penceresi boyutu. */
+    public static final int STATS_WINDOW = 50;
+
+    /**
+     * Tek ses modunda ses çalınıp çalınmayacağını belirler.
+     * Geçerli ve sıfırdan büyük (sonlu) CPS -> true; NaN, sonsuz, 0 veya negatif -> false.
+     */
+    public static boolean shouldPlaySound(double targetCps) {
+        return !Double.isNaN(targetCps) && !Double.isInfinite(targetCps) && targetCps > 0.0;
     }
 
     /**
-     * Hedef CPS için ideal aralığı milisaniye cinsinden döndürür (double hassasiyetinde).
-     * Geçersiz CPS için Double.NaN döndürür.
+     * Kayıtlı değer yoksa varsayılan CPS'i, varsa kayıtlı değeri [minCps, maxCps] aralığına sıkıştırarak döndürür.
      */
+    public static int resolveDefaultCps(Integer savedCps, int defaultCps, int minCps, int maxCps) {
+        int raw = (savedCps != null) ? savedCps : defaultCps;
+        if (raw < minCps) return minCps;
+        if (raw > maxCps) return maxCps;
+        return raw;
+    }
+
+    /** Hedef CPS için ideal aralık (ms). Geçersiz CPS için Double.NaN döndürür. */
     public static double intervalMs(double cps) {
-        if (Double.isNaN(cps) || Double.isInfinite(cps) || cps <= 0.0) {
-            return Double.NaN;
-        }
+        if (!shouldPlaySound(cps)) return Double.NaN;
         return 1000.0 / cps;
     }
 
-    /**
-     * Bir ses örneğinin kendi üzerine binmeye başladığı CPS eşiği (1000 / süre_ms).
-     * Geçersiz süre için Double.NaN döndürür.
-     */
+    /** Ses örneğinin kendi üzerine binmeye başladığı CPS eşiği (1000 / süre_ms). */
     public static double overlapCps(double durationMs) {
         if (Double.isNaN(durationMs) || Double.isInfinite(durationMs) || durationMs <= 0.0) {
             return Double.NaN;
@@ -70,7 +71,6 @@ public final class ClickSoundMath {
         return 1000.0 / durationMs;
     }
 
-    /** Son ölçülen tıklama aralıklarının özeti. */
     public static final class IntervalStats {
         public final int count;
         public final double meanMs;
@@ -96,14 +96,8 @@ public final class ClickSoundMath {
         }
     }
 
-    /**
-     * Verilen aralık dizisi (ms) üzerinden ortalama, standart sapma, min ve max hesaplar.
-     * Geçersiz (NaN/sonsuz/negatif) değerleri yok sayar; geçerli örnek yoksa null döndürür.
-     */
     public static IntervalStats computeIntervalStats(double[] intervalsMs, int len) {
-        if (intervalsMs == null || len <= 0) {
-            return null;
-        }
+        if (intervalsMs == null || len <= 0) return null;
         int limit = Math.min(len, intervalsMs.length);
         int count = 0;
         double sum = 0.0;
@@ -117,9 +111,7 @@ public final class ClickSoundMath {
             if (v > max) max = v;
             count++;
         }
-        if (count == 0) {
-            return null;
-        }
+        if (count == 0) return null;
         double mean = sum / count;
         double varSum = 0.0;
         for (int i = 0; i < limit; i++) {
@@ -128,7 +120,6 @@ public final class ClickSoundMath {
             double d = v - mean;
             varSum += d * d;
         }
-        double stdDev = Math.sqrt(varSum / count);
-        return new IntervalStats(count, mean, stdDev, min, max);
+        return new IntervalStats(count, mean, Math.sqrt(varSum / count), min, max);
     }
 }
