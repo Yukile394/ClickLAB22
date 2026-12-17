@@ -4,20 +4,20 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.util.Log
-import java.util.Locale
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Yalnızca kullanıcının sağladığı 4 optimize ses dosyasını kullanan, önceden yüklenmiş (preload)
- * ve doğal ekran kaydı arka plan parmak tıklaması karakterine ayarlı SoundPool motoru.
+ * 4 özgün, sıfır-MP3-gecikmeli PCM WAV dosyasını önceden yükleyen ve her tıklamada
+ * 1-e-1 senkronize çalan SoundPool motoru.
+ * - Yapay yavaşlatma veya tıklama atlama (throttling) YOK.
+ * - CoreService.onCreate() içinde preload edilir ve sessiz warm-up yapılır.
  */
 class ClickSoundEngine private constructor(context: Context) {
 
     companion object {
         private const val TAG = "ClickSound"
 
-        /** Yalnızca kullanıcının sağladığı ve optimize edilen 4 dosya. */
         private val RES_IDS = intArrayOf(
             R.raw.click_sound_1,
             R.raw.click_sound_2,
@@ -62,8 +62,6 @@ class ClickSoundEngine private constructor(context: Context) {
 
     @Volatile private var lastVariation = -1
     private val burstCounter = AtomicLong(0L)
-    @Volatile private var lastNormalSoundNs = 0L
-    @Volatile private var lastTriggerSoundNs = 0L
 
     private val activeStreams = IntArray(ClickSoundMath.MAX_STREAMS)
     private var streamCursor = 0
@@ -103,7 +101,6 @@ class ClickSoundEngine private constructor(context: Context) {
                 } else {
                     loaded[idx] = true
                     loadedCount++
-                    // Sessiz ısınma çağrısı: ilk tıklamadaki uyanma gecikmesini sıfırlar.
                     poolRef.play(sampleId, 0f, 0f, 0, 0, 1.0f)
                 }
             }
@@ -133,19 +130,6 @@ class ClickSoundEngine private constructor(context: Context) {
         val sp = pool ?: return
         if (loadedCount <= 0) return
 
-        // Yüksek CPS'te (ör. 10 CPS) makine tüfeği hissini önleyip doğal parmak tıklaması ritmini koru.
-        // Gerçek tıklama hızı değişmez; yalnızca duyulan ses hızı doğal tutulur.
-        val minGapNs = ClickSoundMath.minAudioGapNs(isTrigger).toLong()
-        if (isTrigger) {
-            val prev = lastTriggerSoundNs
-            if (prev != 0L && (t0Ns - prev) < minGapNs) return
-            lastTriggerSoundNs = t0Ns
-        } else {
-            val prev = lastNormalSoundNs
-            if (prev != 0L && (t0Ns - prev) < minGapNs) return
-            lastNormalSoundNs = t0Ns
-        }
-
         val randUnit = ThreadLocalRandom.current().nextDouble()
         var idx = ClickSoundMath.selectVariation(lastVariation, randUnit)
         if (!loaded[idx]) {
@@ -163,17 +147,6 @@ class ClickSoundEngine private constructor(context: Context) {
         if (params.gain <= 0f) return
 
         val streamId = sp.play(sid, params.gain, params.gain, 1, 0, params.rate)
-        if (ClickSoundMath.DEBUG_TIMING_LOG) {
-            val dtUs = (System.nanoTime() - t0Ns) / 1000.0
-            Log.d(
-                TAG,
-                String.format(
-                    Locale.ROOT,
-                    "CLK snd=%d trg=%b cps=%.1f rate=%.3f gain=%.2f dt=%.1fµs",
-                    idx + 1, isTrigger, targetCps, params.rate, params.gain, dtUs
-                )
-            )
-        }
         if (streamId != 0) {
             synchronized(streamLock) {
                 val prev = activeStreams[streamCursor]
