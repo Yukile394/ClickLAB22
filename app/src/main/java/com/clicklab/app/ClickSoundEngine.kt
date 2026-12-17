@@ -9,21 +9,20 @@ import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Sıfır ilk-tıklama gecikmeli, önceden yüklenen (preload) 4 varyasyonlu SoundPool motoru.
- * - CoreService.onCreate() içinde preload edilir ve tüm örnekler sessiz ısınma (warm-up) ile hazır bekletilir.
- * - Tıklama yolunda diske, çözücüye veya kilitlemeye dokunmaz; O(1) bloklamayan çağrıdır.
- * - Tetik (max 6.5 CPS profili) ve Normal/Macro için ayrı dinamik zamanlama/ton profilleri uygular.
+ * Yalnızca kullanıcının sağladığı 4 optimize ses dosyasını kullanan, önceden yüklenmiş (preload)
+ * ve doğal ekran kaydı arka plan parmak tıklaması karakterine ayarlı SoundPool motoru.
  */
 class ClickSoundEngine private constructor(context: Context) {
 
     companion object {
         private const val TAG = "ClickSound"
 
+        /** Yalnızca kullanıcının sağladığı ve optimize edilen 4 dosya. */
         private val RES_IDS = intArrayOf(
-            R.raw.click_var_1,
-            R.raw.click_var_2,
-            R.raw.click_var_3,
-            R.raw.click_var_4
+            R.raw.click_sound_1,
+            R.raw.click_sound_2,
+            R.raw.click_sound_3,
+            R.raw.click_sound_4
         )
 
         @Volatile private var shared: ClickSoundEngine? = null
@@ -63,6 +62,7 @@ class ClickSoundEngine private constructor(context: Context) {
 
     @Volatile private var lastVariation = -1
     private val burstCounter = AtomicLong(0L)
+    @Volatile private var lastNormalSoundNs = 0L
     @Volatile private var lastTriggerSoundNs = 0L
 
     private val activeStreams = IntArray(ClickSoundMath.MAX_STREAMS)
@@ -99,18 +99,18 @@ class ClickSoundEngine private constructor(context: Context) {
                 val idx = soundIds.indexOf(sampleId)
                 if (idx < 0) return@setOnLoadCompleteListener
                 if (status != 0) {
-                    markUnavailable("Varyasyon #${idx + 1} yüklenemedi (status=$status)")
+                    markUnavailable("Ses #${idx + 1} yüklenemedi (status=$status)")
                 } else {
                     loaded[idx] = true
                     loadedCount++
-                    // Sessiz ısınma çağrısı: ilk gerçek tıklamada AudioFlinger uyanma gecikmesini sıfırlar.
+                    // Sessiz ısınma çağrısı: ilk tıklamadaki uyanma gecikmesini sıfırlar.
                     poolRef.play(sampleId, 0f, 0f, 0, 0, 1.0f)
                 }
             }
             for (i in RES_IDS.indices) {
                 val sid = sp.load(appCtx, RES_IDS[i], 1)
                 if (sid == 0) {
-                    markUnavailable("Varyasyon #${i + 1} kaynağı yüklenemedi")
+                    markUnavailable("Ses #${i + 1} kaynağı yüklenemedi")
                     return
                 }
                 soundIds[i] = sid
@@ -120,11 +120,6 @@ class ClickSoundEngine private constructor(context: Context) {
         }
     }
 
-    /**
-     * Tıklama gönderildiğinde çağrılır.
-     * - Kapalı, yetkisiz veya ses seviyesi %0 ise tek ucuz kontrol yapıp çıkar.
-     * - Arka arkaya aynı ses varyasyonu çalınmaz.
-     */
     fun playForClick(
         targetCps: Double,
         isTrigger: Boolean,
@@ -138,14 +133,17 @@ class ClickSoundEngine private constructor(context: Context) {
         val sp = pool ?: return
         if (loadedCount <= 0) return
 
-        // Tetik için ayrı max 6.5 CPS ses profili (tıklama hızını değiştirmez).
+        // Yüksek CPS'te (ör. 10 CPS) makine tüfeği hissini önleyip doğal parmak tıklaması ritmini koru.
+        // Gerçek tıklama hızı değişmez; yalnızca duyulan ses hızı doğal tutulur.
+        val minGapNs = ClickSoundMath.minAudioGapNs(isTrigger).toLong()
         if (isTrigger) {
-            val minGapNs = (1_000_000_000.0 / ClickSoundMath.TRIGGER_MAX_AUDIO_CPS).toLong()
-            val prevNs = lastTriggerSoundNs
-            if (prevNs != 0L && (t0Ns - prevNs) < minGapNs) {
-                return
-            }
+            val prev = lastTriggerSoundNs
+            if (prev != 0L && (t0Ns - prev) < minGapNs) return
             lastTriggerSoundNs = t0Ns
+        } else {
+            val prev = lastNormalSoundNs
+            if (prev != 0L && (t0Ns - prev) < minGapNs) return
+            lastNormalSoundNs = t0Ns
         }
 
         val randUnit = ThreadLocalRandom.current().nextDouble()
@@ -171,7 +169,7 @@ class ClickSoundEngine private constructor(context: Context) {
                 TAG,
                 String.format(
                     Locale.ROOT,
-                    "CLK var=%d trg=%b cps=%.1f rate=%.3f gain=%.2f dt=%.1fµs",
+                    "CLK snd=%d trg=%b cps=%.1f rate=%.3f gain=%.2f dt=%.1fµs",
                     idx + 1, isTrigger, targetCps, params.rate, params.gain, dtUs
                 )
             )
@@ -179,9 +177,7 @@ class ClickSoundEngine private constructor(context: Context) {
         if (streamId != 0) {
             synchronized(streamLock) {
                 val prev = activeStreams[streamCursor]
-                if (prev != 0) {
-                    sp.stop(prev)
-                }
+                if (prev != 0) sp.stop(prev)
                 activeStreams[streamCursor] = streamId
                 streamCursor = (streamCursor + 1) % activeStreams.size
             }

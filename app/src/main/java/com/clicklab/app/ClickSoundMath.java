@@ -1,28 +1,32 @@
 package com.clicklab.app;
 
 /**
- * Click Sounds v3 için saf (Android/işletim sistemi bağımsız) dinamik ses optimizasyonu,
- * varyasyon seçimi, ayrı Tetik profili (max 6.5 CPS), ses seviyesi eğrisi ve yapılandırma.
+ * Click Sounds v4 için saf matematik, doğal arka plan ses seviyesi eğrisi,
+ * yavaşlatılmış parmak tıklama ritmi ve 4 dosya arası anti-tekrar seçici.
  */
 public final class ClickSoundMath {
 
     private ClickSoundMath() {}
 
-    /** 4 doğal parmak dokunuşu varyasyonu (single_click.wav kaynağından gecikmesiz üretildi). */
+    /** Yalnızca kullanıcının verdiği 4 optimize ses dosyası kullanılır. */
     public static final int VARIATION_COUNT = 4;
 
     /** Varsayılan hedef CPS değerleri (yalnızca kayıtlı değer yoksa uygulanır). */
     public static final int MACRO_DEFAULT_CPS = 5;
     public static final int TRIGGER_DEFAULT_CPS = 7;
 
-    /** Tetik ses profili için üst yoğunluk eşiği (gerçek tıklama hızını etkilemez). */
+    /** Ses yoğunluğu üst sınırları (gerçek tıklama hızını etkilemez; yapay makine tüfeği etkisini önler). */
+    public static final double NORMAL_MAX_AUDIO_CPS = 7.5;
     public static final double TRIGGER_MAX_AUDIO_CPS = 6.5;
 
-    /** Yüksek CPS'te temiz üst üste binme için SoundPool akış havuzu. */
-    public static final int MAX_STREAMS = 10;
+    /** Üst üste binme için SoundPool akış havuzu. */
+    public static final int MAX_STREAMS = 8;
 
-    /** Varsayılan kullanıcı ses seviyesi (%0..%100). */
-    public static final int DEFAULT_VOLUME_PERCENT = 80;
+    /** Ekran kaydında arkadan duyulan doğal parmak tıklaması için varsayılan ses (%55). */
+    public static final int DEFAULT_VOLUME_PERCENT = 55;
+
+    /** %100 ayarında bile oyun içi SFX gibi bağırmaması için yumuşak tavan kazanç. */
+    public static final float MAX_NATURAL_GAIN = 0.68f;
 
     /** Ayarlanmamış double işareti. */
     public static final double UNSET = Double.NaN;
@@ -51,10 +55,6 @@ public final class ClickSoundMath {
         return raw;
     }
 
-    /**
-     * Arka arkaya aynı ses varyasyonunu seçmeden dengeli rastgele seçim yapar.
-     * randomUnit: [0.0, 1.0) aralığında.
-     */
     public static int selectVariation(int lastIndex, double randomUnit) {
         if (VARIATION_COUNT <= 1) return 0;
         double u = Double.isNaN(randomUnit) ? 0.0 : randomUnit;
@@ -69,21 +69,19 @@ public final class ClickSoundMath {
     }
 
     /**
-     * Kullanıcı ses seviyesini (%0..%100) doğal algısal kazanca çevirir.
-     * %0 -> 0.0f; %1..%100 -> alt seviyelerde bile boğulmadan doğal kalan yumuşak eğri.
+     * Yumuşak, doğal ekran kaydı arka plan ses seviyesi eğrisi.
+     * %0 -> 0.0f; %1..%100 -> MAX_NATURAL_GAIN tavanlı doğal eğri.
      */
     public static float volumeToGain(int volumePercent) {
         int v = Math.max(0, Math.min(100, volumePercent));
         if (v == 0) return 0.0f;
         double norm = v / 100.0;
-        // Minimum %1 seviyesinde bile doğal ve duyulabilir karakter (~0.08) koru.
-        double curved = 0.08 + 0.92 * Math.pow(norm, 1.35);
-        return (float) Math.min(1.0, curved);
+        double curved = 0.05 + (MAX_NATURAL_GAIN - 0.05) * Math.pow(norm, 1.4);
+        return (float) Math.min(MAX_NATURAL_GAIN, curved);
     }
 
     /**
-     * CPS hızına ve profile (Normal/Macro vs Tetik) göre doğal perde (rate) ve şiddet (gain) hesaplar.
-     * burstStep: aynı seri içinde çift/tek parmak mikro-alternasyonu için artan sayaç.
+     * Daha yavaş, sıcak ve doğal parmak tıklaması / çift tıklama karakteri için rate ve gain.
      */
     public static PlaybackParams computePlaybackParams(
         double targetCps,
@@ -96,37 +94,30 @@ public final class ClickSoundMath {
             return new PlaybackParams(1.0f, 0.0f);
         }
 
-        double effCps = isTrigger ? Math.min(targetCps, TRIGGER_MAX_AUDIO_CPS) : targetCps;
+        double maxAudioCps = isTrigger ? TRIGGER_MAX_AUDIO_CPS : NORMAL_MAX_AUDIO_CPS;
+        double effCps = Math.min(targetCps, maxAudioCps);
         boolean even = (burstStep & 1L) == 0L;
 
+        // Tüm hızlarda önceki sürüme göre daha yavaş, tok ve doğal perde (0.89..0.99).
+        double t = Math.min(1.0, Math.max(0.0, (effCps - 1.0) / (maxAudioCps - 1.0)));
         double rate;
         double scale;
         if (isTrigger) {
-            // Ayrı Tetik profili (max 6.5 CPS yoğunluk): daha tok ve dengeli parmak dokunuşu.
-            double t = Math.min(1.0, Math.max(0.0, (effCps - 1.0) / (TRIGGER_MAX_AUDIO_CPS - 1.0)));
-            rate = 0.93 + 0.11 * t + (even ? -0.015 : 0.015);
-            scale = 0.98 - 0.06 * t + (even ? 0.02 : -0.03);
+            rate = 0.89 + 0.07 * t + (even ? -0.015 : 0.015);
+            scale = 0.92 - 0.14 * t + (even ? 0.03 : -0.05);
         } else {
-            // Normal / Macro dinamik profili:
-            // 1 CPS -> doğal tam gövde; 5 CPS -> daha sık/net; 10+ CPS -> hızlı çift/seri parmak hissi.
-            if (effCps <= 2.0) {
-                rate = 0.96 + (even ? -0.01 : 0.01);
-                scale = 1.00;
-            } else if (effCps <= 6.0) {
-                double t = (effCps - 2.0) / 4.0;
-                rate = 0.99 + 0.06 * t + (even ? -0.015 : 0.018);
-                scale = 0.98 - 0.04 * t + (even ? 0.02 : -0.025);
-            } else {
-                double t = Math.min(1.0, (effCps - 6.0) / 14.0);
-                rate = 1.07 + 0.11 * t + (even ? -0.022 : 0.028);
-                scale = 0.92 - 0.08 * t + (even ? 0.04 : -0.06);
-            }
+            rate = 0.90 + 0.08 * t + (even ? -0.018 : 0.020);
+            scale = 0.95 - 0.20 * t + (even ? 0.05 : -0.08);
         }
 
-        // SoundPool güvenli rate aralığı: 0.5f .. 2.0f
-        float finalRate = (float) Math.max(0.75, Math.min(1.45, rate));
-        float finalGain = (float) Math.max(0.0, Math.min(1.0, baseGain * scale));
+        float finalRate = (float) Math.max(0.80, Math.min(1.04, rate));
+        float finalGain = (float) Math.max(0.0, Math.min(MAX_NATURAL_GAIN, baseGain * scale));
         return new PlaybackParams(finalRate, finalGain);
+    }
+
+    public static double minAudioGapNs(boolean isTrigger) {
+        double maxCps = isTrigger ? TRIGGER_MAX_AUDIO_CPS : NORMAL_MAX_AUDIO_CPS;
+        return 1_000_000_000.0 / maxCps;
     }
 
     public static double intervalMs(double cps) {
