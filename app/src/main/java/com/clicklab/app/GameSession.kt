@@ -72,7 +72,8 @@ class GameSession(
     private var focusHeld = false
     @Volatile private var masterEnabled = true
     @Volatile private var clickSoundsEnabled = false
-    private val soundEngine = ClickSoundEngine(svc)
+    @Volatile private var clickSoundVolume = ClickSoundMath.DEFAULT_VOLUME_PERCENT
+    private val soundEngine = ClickSoundEngine.get(svc)
     private val toggled = HashSet<Int>()
 
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
@@ -175,6 +176,7 @@ class GameSession(
         lastRot = currentRotation()
         sendScreen()
         clickSoundsEnabled = store.clickSounds()
+        clickSoundVolume = store.clickSoundVolume()
         km = store.keymap(pkg, portrait)
         dm.registerDisplayListener(displayListener, handler)
     }
@@ -206,7 +208,6 @@ class GameSession(
         cmd.send("GRAB 0")
         evt?.stop()
         evt = null
-        soundEngine.release()
         hideAll()
         try { dm.unregisterDisplayListener(displayListener) } catch (e: Exception) { }
         handler.removeCallbacksAndMessages(null)
@@ -349,8 +350,9 @@ class GameSession(
             if (line.startsWith("CLK ")) {
                 if (clickSoundsEnabled && masterEnabled && Auth.unlocked) {
                     val parts = line.split(" ")
+                    val key = parts.getOrNull(1) ?: ""
                     val cps = parts.getOrNull(2)?.toDoubleOrNull() ?: Double.NaN
-                    onClickDispatched(cps)
+                    onClickDispatched(cps, key.startsWith("t"))
                 }
             } else {
                 handler.post { onRingEvent(line) }
@@ -1020,23 +1022,25 @@ class GameSession(
     private fun ty(t: Tetik): Int = (t.y * screenH).toInt()
 
     /** Macro ve tetikten gerçekten gönderilen her tıklama için ortak ses tetikleyicisi. */
-    private fun onClickDispatched(targetCps: Double, t0Ns: Long = System.nanoTime()) {
-        if (!clickSoundsEnabled || !masterEnabled) return
-        soundEngine.playForCps(targetCps, clickSoundsEnabled, Auth.unlocked, t0Ns)
+    private fun onClickDispatched(targetCps: Double, isTrigger: Boolean, t0Ns: Long = System.nanoTime()) {
+        if (!clickSoundsEnabled || !masterEnabled || clickSoundVolume <= 0) return
+        soundEngine.playForClick(targetCps, isTrigger, clickSoundsEnabled, Auth.unlocked, clickSoundVolume, t0Ns)
     }
 
     private fun tap(t: Tetik, holdMs: Int) {
+        val t0 = System.nanoTime()
         cmd.send("TAP ${tx(t)} ${ty(t)} $holdMs")
         if (clickSoundsEnabled && masterEnabled && Auth.unlocked) {
             val cap = if (t.macro != -1) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
-            onClickDispatched(t.cps.coerceIn(Keymap.MIN_CPS, cap).toDouble())
+            onClickDispatched(t.cps.coerceIn(Keymap.MIN_CPS, cap).toDouble(), isTrigger = (t.macro == -1), t0Ns = t0)
         }
     }
 
     private fun tapXY(x: Int, y: Int, holdMs: Int, targetCps: Double = Double.NaN) {
+        val t0 = System.nanoTime()
         cmd.send("TAP $x $y $holdMs")
         if (clickSoundsEnabled && masterEnabled && Auth.unlocked && targetCps.isFinite() && targetCps > 0.0) {
-            onClickDispatched(targetCps)
+            onClickDispatched(targetCps, isTrigger = false, t0Ns = t0)
         }
     }
 
@@ -1722,6 +1726,24 @@ class GameSession(
                 }
             }
             bottomDock.addView(csRow, lp(match(), wrap(), 0f, 0, 6, 0, 0))
+
+            if (!unavail && csOn) {
+                val volRow = hbox()
+                volRow.gravity = Gravity.CENTER_VERTICAL
+                volRow.setPadding(dp(10), dp(4), dp(10), dp(4))
+                volRow.background = svc.chamfer(Pal.CARD, Pal.LINE_SOFT, 8, 1f)
+                val volLabel = tvw("Ses", 11.5f, Pal.GRAY)
+                val volVal = tvw("%$clickSoundVolume", 11.5f, Pal.CREAM)
+                val volBar = SlashBar(svc, 0, 100, clickSoundVolume) { v ->
+                    clickSoundVolume = v.coerceIn(0, 100)
+                    store.setClickSoundVolume(clickSoundVolume)
+                    volVal.text = "%$clickSoundVolume"
+                }
+                volRow.addView(volLabel, lp(wrap(), wrap(), 0f, 0, 0, 8, 0))
+                volRow.addView(volBar, LinearLayout.LayoutParams(0, dp(24), 1f))
+                volRow.addView(volVal, lp(dp(38), wrap(), 0f, 8, 0, 0, 0))
+                bottomDock.addView(volRow, lp(match(), wrap(), 0f, 0, 4, 0, 0))
+            }
         }
 
         setSheet(left, page(left, body, bottomDock))

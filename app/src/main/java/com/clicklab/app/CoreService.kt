@@ -97,6 +97,7 @@ class CoreService : Service() {
         nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CH_RUN, "ClickLab durumu", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_PAIR, "Eşleme", NotificationManager.IMPORTANCE_HIGH))
+        ClickSoundEngine.preload(this)
         cmd = ServerClient(store.token())
         aux = ServerClient(store.token())
     }
@@ -123,6 +124,7 @@ class CoreService : Service() {
         instance = null
         cmd.shutdown()
         aux.shutdown()
+        ClickSoundEngine.releaseShared()
         work.shutdown()
         super.onDestroy()
     }

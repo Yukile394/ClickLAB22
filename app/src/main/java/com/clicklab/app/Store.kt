@@ -112,6 +112,10 @@ class Store(context: Context) {
     fun clickSounds(): Boolean = prefs.getBoolean("click_sounds", false)
     fun setClickSounds(v: Boolean) = prefs.edit().putBoolean("click_sounds", v).apply()
 
+    /** Tıklama sesi seviyesi (%0..%100, varsayılan 80). */
+    fun clickSoundVolume(): Int = prefs.getInt("click_sound_volume", ClickSoundMath.DEFAULT_VOLUME_PERCENT).coerceIn(0, 100)
+    fun setClickSoundVolume(v: Int) = prefs.edit().putInt("click_sound_volume", v.coerceIn(0, 100)).apply()
+
     fun batterySeen(): Boolean = prefs.getBoolean("battery_seen", false)
     fun setBatterySeen() = prefs.edit().putBoolean("battery_seen", true).apply()
 }
