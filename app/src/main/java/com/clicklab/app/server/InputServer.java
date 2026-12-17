@@ -64,11 +64,13 @@ public final class InputServer {
         float y;
     }
 
+    private static final boolean DEBUG_TIMING_LOG = false;
+
     private static final class Burst extends Thread {
         final String key;
         final float x;
         final float y;
-        final int cps;
+        volatile int cps;
         volatile boolean stop;
 
         Burst(String key, float x, float y, int cps) {
@@ -80,26 +82,71 @@ public final class InputServer {
 
         @Override
         public void run() {
-            long period = 1000000000L / Math.max(1, cps);
-            // Oyun dokunuşu kare başına okur: çok kısa basış kaçırılır. En az 16 ms bas, periyodun içinde kal.
-            long hold = Math.max(16000000L, period / 2);
-            hold = Math.min(hold, period - 6000000L);
-            if (hold < 4000000L) hold = 4000000L;
-            long next = System.nanoTime();
+            double nextNs = (double) System.nanoTime();
+            long lastClickNs = 0L;
+            double[] statsBuf = DEBUG_TIMING_LOG ? new double[50] : null;
+            int statsCount = 0;
+            int statsIdx = 0;
             while (!stop) {
+                int curCps = clampCpsForKey(key, this.cps);
+                double periodNs = 1000000000.0 / Math.max(1, curCps);
+                // Oyun dokunuşu kare başına okur: çok kısa basış kaçırılır. En az 16 ms bas, periyodun içinde kal.
+                long hold = Math.max(16000000L, (long) (periodNs / 2.0));
+                hold = Math.min(hold, (long) periodNs - 6000000L);
+                if (hold < 4000000L) hold = 4000000L;
+
+                if (stop) break;
+                boolean dispatched = false;
                 if (useShell()) {
                     shellTap(x, y);
+                    dispatched = true;
                 } else {
                     down(key, x, y);
                     sleepNanos(hold);
                     up(key);
+                    dispatched = true;
                 }
-                next += period;
-                long wait = next - System.nanoTime();
-                if (wait > 0) {
-                    sleepNanos(wait);
-                } else {
-                    next = System.nanoTime();
+                if (dispatched && !stop) {
+                    emit("CLK " + key + " " + curCps);
+                    if (DEBUG_TIMING_LOG && statsBuf != null) {
+                        long nowLog = System.nanoTime();
+                        if (lastClickNs != 0L) {
+                            double dtMs = (nowLog - lastClickNs) / 1000000.0;
+                            statsBuf[statsIdx] = dtMs;
+                            statsIdx = (statsIdx + 1) % statsBuf.length;
+                            if (statsCount < statsBuf.length) statsCount++;
+                            if (statsIdx == 0 && statsCount == statsBuf.length) {
+                                double sum = 0.0, mn = Double.POSITIVE_INFINITY, mx = Double.NEGATIVE_INFINITY;
+                                for (double v : statsBuf) {
+                                    sum += v;
+                                    if (v < mn) mn = v;
+                                    if (v > mx) mx = v;
+                                }
+                                double mean = sum / statsCount;
+                                double vs = 0.0;
+                                for (double v : statsBuf) {
+                                    double d = v - mean;
+                                    vs += d * d;
+                                }
+                                double std = Math.sqrt(vs / statsCount);
+                                System.out.printf(
+                                    java.util.Locale.ROOT,
+                                    "CLKSTAT %s target=%.2fms n=%d mean=%.2fms std=%.2fms min=%.2fms max=%.2fms%n",
+                                    key, periodNs / 1000000.0, statsCount, mean, std, mn, mx
+                                );
+                            }
+                        }
+                        lastClickNs = nowLog;
+                    }
+                }
+                nextNs += periodNs;
+                double nowNs = (double) System.nanoTime();
+                double waitNs = nextNs - nowNs;
+                if (waitNs > 0.0) {
+                    sleepNanos((long) waitNs);
+                } else if (nowNs - nextNs > periodNs) {
+                    // Bir aralıktan fazla kaçırıldıysa telafi tıklaması yapmadan yeniden senkronize ol.
+                    nextNs = nowNs;
                 }
             }
             up(key);
@@ -821,21 +868,27 @@ public final class InputServer {
     }
 
     private static void clampActiveBursts() {
-        ArrayList<Burst> toClamp = new ArrayList<Burst>();
         synchronized (BURSTS) {
             for (Burst b : BURSTS.values()) {
                 int cap = clampCpsForKey(b.key, b.cps);
-                if (b.cps > cap) toClamp.add(b);
+                if (b.cps > cap) b.cps = cap;
             }
-        }
-        for (Burst b : toClamp) {
-            startBurst(b.key, b.x, b.y, clampCpsForKey(b.key, b.cps));
         }
     }
 
     private static void startBurst(String key, float x, float y, int cps) {
-        stopBurst(key);
         int allowed = clampCpsForKey(key, cps);
+        synchronized (BURSTS) {
+            Burst existing = BURSTS.get(key);
+            if (existing != null && !existing.stop && existing.isAlive()
+                && Math.abs(existing.x - x) < 1f && Math.abs(existing.y - y) < 1f) {
+                // Çalışırken CPS değiştiğinde sonraki sınırda kesintisiz uygula.
+                existing.cps = allowed;
+                lastBurst = key + "@" + (int) x + "," + (int) y + " " + allowed + "cps";
+                return;
+            }
+        }
+        stopBurst(key);
         burstStarts++;
         lastBurst = key + "@" + (int) x + "," + (int) y + " " + allowed + "cps";
         Burst b = new Burst(key, x, y, allowed);
