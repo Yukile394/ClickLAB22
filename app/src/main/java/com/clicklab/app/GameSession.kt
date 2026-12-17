@@ -71,6 +71,8 @@ class GameSession(
     private var elementsHidden = false
     private var focusHeld = false
     @Volatile private var masterEnabled = true
+    @Volatile private var clickSoundsEnabled = false
+    private val soundEngine by lazy { ClickSoundEngine(svc) }
     private val toggled = HashSet<Int>()
 
     private val baseFlags = WLP.FLAG_NOT_FOCUSABLE or WLP.FLAG_NOT_TOUCH_MODAL or
@@ -172,6 +174,7 @@ class GameSession(
         measureScreen()
         lastRot = currentRotation()
         sendScreen()
+        clickSoundsEnabled = store.clickSounds()
         km = store.keymap(pkg, portrait)
         dm.registerDisplayListener(displayListener, handler)
     }
@@ -203,6 +206,7 @@ class GameSession(
         cmd.send("GRAB 0")
         evt?.stop()
         evt = null
+        soundEngine.release()
         hideAll()
         try { dm.unregisterDisplayListener(displayListener) } catch (e: Exception) { }
         handler.removeCallbacksAndMessages(null)
@@ -342,7 +346,15 @@ class GameSession(
                 syncGrab()
             }
         }, { line ->
-            handler.post { onRingEvent(line) }
+            if (line.startsWith("CLK ")) {
+                if (clickSoundsEnabled && masterEnabled && Auth.unlocked) {
+                    val parts = line.split(" ")
+                    val cps = parts.getOrNull(2)?.toDoubleOrNull() ?: Double.NaN
+                    onClickDispatched(cps)
+                }
+            } else {
+                handler.post { onRingEvent(line) }
+            }
         })
         evt = c
         c.start()
@@ -1007,12 +1019,25 @@ class GameSession(
     private fun tx(t: Tetik): Int = (t.x * screenW).toInt()
     private fun ty(t: Tetik): Int = (t.y * screenH).toInt()
 
-    private fun tap(t: Tetik, holdMs: Int) {
-        cmd.send("TAP ${tx(t)} ${ty(t)} $holdMs")
+    /** Macro ve tetikten gerçekten gönderilen her tıklama için ortak ses tetikleyicisi. */
+    private fun onClickDispatched(targetCps: Double) {
+        if (!clickSoundsEnabled || !masterEnabled) return
+        soundEngine.playForCps(targetCps, clickSoundsEnabled, Auth.unlocked)
     }
 
-    private fun tapXY(x: Int, y: Int, holdMs: Int) {
+    private fun tap(t: Tetik, holdMs: Int) {
+        cmd.send("TAP ${tx(t)} ${ty(t)} $holdMs")
+        if (clickSoundsEnabled && masterEnabled && Auth.unlocked) {
+            val cap = if (t.macro != -1) Keymap.MACRO_MAX_CPS else Keymap.allowedMaxCps()
+            onClickDispatched(t.cps.coerceIn(Keymap.MIN_CPS, cap).toDouble())
+        }
+    }
+
+    private fun tapXY(x: Int, y: Int, holdMs: Int, targetCps: Double = Double.NaN) {
         cmd.send("TAP $x $y $holdMs")
+        if (clickSoundsEnabled && masterEnabled && Auth.unlocked && targetCps.isFinite() && targetCps > 0.0) {
+            onClickDispatched(targetCps)
+        }
     }
 
     private fun tDown(t: Tetik, once: Boolean) {
@@ -1066,8 +1091,8 @@ class GameSession(
         when (m.mode) {
             TMode.SERI -> cmd.send("BURST m${m.id} $mx $my $cps")
             TMode.BASILI -> cmd.send("DOWN m${m.id} $mx $my")
-            TMode.TEK -> tapXY(mx, my, 28)
-            TMode.CIFT -> { tapXY(mx, my, 28); handler.postDelayed({ if (masterEnabled) tapXY(mx, my, 28) }, 110) }
+            TMode.TEK -> tapXY(mx, my, 28, cps.toDouble())
+            TMode.CIFT -> { tapXY(mx, my, 28, cps.toDouble()); handler.postDelayed({ if (masterEnabled) tapXY(mx, my, 28, cps.toDouble()) }, 110) }
             else -> {}
         }
         for (t in macroTetiks(m.id)) tDown(t, false)
@@ -1079,7 +1104,7 @@ class GameSession(
         when (m.mode) {
             TMode.SERI -> cmd.send("STOP m${m.id}")
             TMode.BASILI -> cmd.send("UP m${m.id}")
-            TMode.BIRAKINCA -> if (masterEnabled) tapXY(mx, my, 28)
+            TMode.BIRAKINCA -> if (masterEnabled) tapXY(mx, my, 28, m.cps.coerceIn(Keymap.MIN_CPS, Keymap.MACRO_MAX_CPS).toDouble())
             else -> {}
         }
         for (t in macroTetiks(m.id)) tUp(t, false)
@@ -1643,6 +1668,60 @@ class GameSession(
         handler.postDelayed(tRun, 1000L)
 
         bottomDock.addView(giftBar, lp(match(), wrap()))
+
+        // Click Sounds anahtarı: yalnızca yetkili kullanıcıya (Auth.unlocked) görünür ve ClickGUI'nin en altındadır.
+        if (Auth.unlocked) {
+            val unavail = soundEngine.unavailable
+            val csOn = !unavail && clickSoundsEnabled
+            val csRow = hbox()
+            csRow.gravity = Gravity.CENTER_VERTICAL
+            csRow.setPadding(dp(12), dp(8), dp(12), dp(8))
+            csRow.background = svc.chamfer(
+                when {
+                    unavail -> Pal.CARD
+                    csOn -> Pal.ACCENT_DIM
+                    else -> Pal.CARD
+                },
+                when {
+                    unavail -> Pal.LINE_SOFT
+                    csOn -> Pal.ACCENT
+                    else -> Pal.LINE_SOFT
+                },
+                9, 1.2f
+            )
+            csRow.alpha = if (unavail) 0.5f else 1f
+            val csLabel = tvw(
+                if (unavail) "Click Sounds (Kullanılamıyor)" else "Click Sounds",
+                12.5f,
+                if (csOn) Pal.TEXT else Pal.GRAY
+            )
+            csRow.addView(csLabel, LinearLayout.LayoutParams(0, wrap(), 1f))
+            val csState = tvw(
+                if (unavail) "Yok" else if (csOn) "Açık" else "Kapalı",
+                12f,
+                when {
+                    unavail -> Pal.DIM
+                    csOn -> Pal.GREEN
+                    else -> Pal.DIM
+                }
+            )
+            csRow.addView(csState)
+            csRow.isEnabled = !unavail
+            if (!unavail) {
+                csRow.setOnClickListener {
+                    if (!Auth.unlocked) {
+                        clickSoundsEnabled = false
+                        showMenu()
+                        return@setOnClickListener
+                    }
+                    val next = !clickSoundsEnabled
+                    clickSoundsEnabled = next
+                    store.setClickSounds(next)
+                    showMenu()
+                }
+            }
+            bottomDock.addView(csRow, lp(match(), wrap(), 0f, 0, 6, 0, 0))
+        }
 
         setSheet(left, page(left, body, bottomDock))
     }

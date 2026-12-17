@@ -108,6 +108,10 @@ class Store(context: Context) {
     fun streamerMode(): Boolean = prefs.getBoolean("streamer_mode", false)
     fun setStreamerMode(v: Boolean) = prefs.edit().putBoolean("streamer_mode", v).apply()
 
+    /** CPS'e bağlı tıklama sesleri (varsayılan KAPALI; yalnızca yetkili kullanıcıda etkin). */
+    fun clickSounds(): Boolean = prefs.getBoolean("click_sounds", false)
+    fun setClickSounds(v: Boolean) = prefs.edit().putBoolean("click_sounds", v).apply()
+
     fun batterySeen(): Boolean = prefs.getBoolean("battery_seen", false)
     fun setBatterySeen() = prefs.edit().putBoolean("battery_seen", true).apply()
 }
