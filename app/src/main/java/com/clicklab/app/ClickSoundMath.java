@@ -4,20 +4,28 @@ package com.clicklab.app;
  * Adaptive click-sound planner. Pure logic, no Android dependencies.
  *
  * Sound set (all derived from the recordings supplied by the user):
- *  - one single-click sample (single_click.wav),
- *  - BURST_COUNT per-click slices cut from the fast-clicking recording (click_sound.wav).
+ *  - SINGLE_VARIANTS renderings of the single-click recording (single_click.wav),
+ *  - BURST_COUNT per-click slices cut from the fast-clicking recording (click_sound.wav), BURST_VARIANTS renderings each.
  *
  * Rules, learned from the burst recording (about 172 ms between clicks, ie. ~5.8 clicks/s):
  *  - a click after a pause longer than SINGLE_GAP_MS is a "single" click;
- *  - clicks that follow each other closer than that form a burst; every click in the burst plays the next
- *    recorded slice in the original order, so the rhythm and the natural loudness changes of the real
- *    recording are kept at any click rate (each sound is tied to its own click, nothing is dropped).
+ *  - clicks that follow each other closer than that form a burst; every click in the burst plays a random
+ *    slice (not one of the last BURST_NO_REPEAT) in a random variant, so no order repeats; each sound is tied
+ *    to its own click and nothing is dropped. A lone click, including the first of a series, is random too.
  */
 public final class ClickSoundMath {
 
     private ClickSoundMath() {}
 
     public static final int BURST_COUNT = 21;
+    /** Different renderings of the single click, and of every burst slice. Sample index: singles first, then slice-major. */
+    public static final int SINGLE_VARIANTS = 6;
+    public static final int BURST_VARIANTS = 3;
+    public static final int SAMPLE_COUNT = SINGLE_VARIANTS + BURST_COUNT * BURST_VARIANTS;
+    /** The same burst slice is not used again within this many burst clicks. */
+    public static final int BURST_NO_REPEAT = 8;
+    /** The same lone-click sample is not used again within this many lone clicks. */
+    public static final int LONE_NO_REPEAT = 4;
     public static final int MACRO_DEFAULT_CPS = 5;
     public static final int TRIGGER_DEFAULT_CPS = 7;
     public static final int MAX_STREAMS = 12;
@@ -34,19 +42,19 @@ public final class ClickSoundMath {
     public static final double MACRO_PRIORITY_MIN_MS = 350.0;
     public static final double MACRO_PRIORITY_MAX_MS = 900.0;
     /** Random pitch spread of the played sample (+-), removes the "same recording every time" feel. */
-    public static final double RATE_SPREAD = 0.03;
+    public static final double RATE_SPREAD = 0.04;
 
     public static final double UNSET = Double.NaN;
     public static final boolean DEBUG_TIMING_LOG = false;
 
     public static final class Plan {
-        /** true: play the single-click sample, false: play burst slice {@link #slice}. */
-        public final boolean single;
-        public final int slice;
+        /** Index into the sample list: 0..SINGLE_VARIANTS-1 single renderings, then burst slices (slice * BURST_VARIANTS + variant). */
+        public final int sample;
+        public final boolean lone;
         public final float rate;
         public final float gain;
-        public Plan(boolean single, int slice, float rate, float gain) {
-            this.single = single; this.slice = slice; this.rate = rate; this.gain = gain;
+        public Plan(int sample, boolean lone, float rate, float gain) {
+            this.sample = sample; this.lone = lone; this.rate = rate; this.gain = gain;
         }
     }
 
@@ -55,8 +63,10 @@ public final class ClickSoundMath {
         long lastNs = Long.MIN_VALUE;
         double emaIntervalMs = Double.NaN;
         int burstRun = 0;
-        int cursor = -1;
-        int last1 = -1, last2 = -1;
+        final int[] recentSlices = new int[BURST_NO_REPEAT];
+        final int[] recentLone = new int[LONE_NO_REPEAT];
+        int sliceHead = 0, loneHead = 0;
+        { java.util.Arrays.fill(recentSlices, -1); java.util.Arrays.fill(recentLone, -1); }
 
         public double estimatedCps() {
             return (Double.isNaN(emaIntervalMs) || emaIntervalMs <= 0.0) ? 0.0 : 1000.0 / emaIntervalMs;
@@ -115,20 +125,28 @@ public final class ClickSoundMath {
         return (float) Math.min(1.0, Math.pow(v / 100.0, 1.25));
     }
 
-    private static double unit(double r) {
-        if (Double.isNaN(r) || r < 0.0) return 0.0;
-        return r >= 1.0 ? 0.9999999 : r;
+    private static boolean contains(int[] a, int v) {
+        for (int x : a) if (x == v) return true;
+        return false;
     }
+
+    /** Random value below {@code bound} that is not in {@code recent}; gives up after a few tries so it always terminates. */
+    private static int pickAvoiding(java.util.Random rng, int bound, int[] recent) {
+        int v = rng.nextInt(bound);
+        for (int i = 0; i < 24 && contains(recent, v); i++) v = rng.nextInt(bound);
+        return v;
+    }
+
+    private static int burstSample(int slice, int variant) { return SINGLE_VARIANTS + slice * BURST_VARIANTS + variant; }
 
     /**
      * Decides what to play for a click dispatched at {@code nowNs} (System.nanoTime() clock).
-     * rand1..rand3 are uniform values in [0,1).
+     * Choices are random with a no-repeat memory, so there is no fixed order the ear can learn.
      */
-    public static Plan plan(Tracker t, long nowNs, double targetCps, int volumePercent, double rand1, double rand2, double rand3) {
+    public static Plan plan(Tracker t, long nowNs, double targetCps, int volumePercent, java.util.Random rng) {
         float base = volumeToGain(volumePercent);
-        if (base <= 0.0f || !shouldPlaySound(targetCps)) return new Plan(true, 0, 1.0f, 0.0f);
-        double r1 = unit(rand1), r2 = unit(rand2), r3 = unit(rand3);
-        float jitter = (float) (1.0 + RATE_SPREAD * (2.0 * r3 - 1.0));
+        if (base <= 0.0f || !shouldPlaySound(targetCps)) return new Plan(0, true, 1.0f, 0.0f);
+        float jitter = (float) (1.0 + RATE_SPREAD * (2.0 * rng.nextDouble() - 1.0));
 
         double gapMs = (t.lastNs == Long.MIN_VALUE) ? Double.POSITIVE_INFINITY : (nowNs - t.lastNs) / 1.0e6;
         if (gapMs < 0.0) gapMs = Double.POSITIVE_INFINITY;
@@ -137,27 +155,28 @@ public final class ClickSoundMath {
         if (gapMs > SINGLE_GAP_MS) {
             t.burstRun = 0;
             t.emaIntervalMs = Double.NaN;
-            float g = (float) (base * (0.95 + 0.10 * r1));
-            return new Plan(true, 0, jitter, Math.min(1.0f, g));
+            // Lone click (also the first click of a series): half single-click renderings, half burst slices.
+            int sample;
+            if (rng.nextBoolean()) sample = pickAvoiding(rng, SINGLE_VARIANTS, t.recentLone);
+            else sample = burstSample(rng.nextInt(BURST_COUNT), rng.nextInt(BURST_VARIANTS));
+            for (int i = 0; i < 24 && contains(t.recentLone, sample); i++) {
+                sample = rng.nextBoolean() ? rng.nextInt(SINGLE_VARIANTS)
+                                           : burstSample(rng.nextInt(BURST_COUNT), rng.nextInt(BURST_VARIANTS));
+            }
+            t.recentLone[t.loneHead] = sample; t.loneHead = (t.loneHead + 1) % LONE_NO_REPEAT;
+            float g = (float) (base * (0.90 + 0.10 * rng.nextDouble()));
+            return new Plan(sample, true, jitter, Math.min(1.0f, g));
         }
 
         t.emaIntervalMs = Double.isNaN(t.emaIntervalMs) ? gapMs : 0.6 * t.emaIntervalMs + 0.4 * gapMs;
         t.burstRun++;
-
-        int next;
-        if (t.cursor < 0) next = (int) (r2 * BURST_COUNT);
-        else next = t.cursor + 1 + ((r2 < 0.15) ? 1 : 0);
-        next %= BURST_COUNT;
-        for (int guard = 0; guard < BURST_COUNT && (next == t.last1 || next == t.last2); guard++) {
-            next = (next + 1) % BURST_COUNT;
-        }
-        t.cursor = next;
-        t.last2 = t.last1;
-        t.last1 = next;
+        int slice = pickAvoiding(rng, BURST_COUNT, t.recentSlices);
+        t.recentSlices[t.sliceHead] = slice; t.sliceHead = (t.sliceHead + 1) % BURST_NO_REPEAT;
+        int sample = burstSample(slice, rng.nextInt(BURST_VARIANTS));
 
         double cps = t.estimatedCps();
         double density = cps > DENSITY_KNEE_CPS ? Math.sqrt(DENSITY_KNEE_CPS / cps) : 1.0;
-        float g = (float) (base * density * (0.96 + 0.08 * r1));
-        return new Plan(false, next, jitter, Math.max(0.0f, Math.min(1.0f, g)));
+        float g = (float) (base * density * (0.90 + 0.10 * rng.nextDouble()));
+        return new Plan(sample, false, jitter, Math.max(0.0f, Math.min(1.0f, g)));
     }
 }

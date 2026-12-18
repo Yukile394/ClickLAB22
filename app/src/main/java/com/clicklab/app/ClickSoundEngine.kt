@@ -19,29 +19,77 @@ class ClickSoundEngine private constructor(context: Context) {
         private const val TAG = "ClickSound"
 
         /** Index 0 = tek tıklama, 1..BURST_COUNT = hızlı tıklama dilimleri (kayıt sırasıyla). */
+        /** Sıra ClickSoundMath.plan ile aynı: önce SINGLE_VARIANTS tek tıklama, sonra dilim*BURST_VARIANTS+varyant. */
         private val RES_IDS = intArrayOf(
             R.raw.click_single,
+            R.raw.click_single_2,
+            R.raw.click_single_3,
+            R.raw.click_single_4,
+            R.raw.click_single_5,
+            R.raw.click_single_6,
             R.raw.click_burst_01,
+            R.raw.click_burst_01_2,
+            R.raw.click_burst_01_3,
             R.raw.click_burst_02,
+            R.raw.click_burst_02_2,
+            R.raw.click_burst_02_3,
             R.raw.click_burst_03,
+            R.raw.click_burst_03_2,
+            R.raw.click_burst_03_3,
             R.raw.click_burst_04,
+            R.raw.click_burst_04_2,
+            R.raw.click_burst_04_3,
             R.raw.click_burst_05,
+            R.raw.click_burst_05_2,
+            R.raw.click_burst_05_3,
             R.raw.click_burst_06,
+            R.raw.click_burst_06_2,
+            R.raw.click_burst_06_3,
             R.raw.click_burst_07,
+            R.raw.click_burst_07_2,
+            R.raw.click_burst_07_3,
             R.raw.click_burst_08,
+            R.raw.click_burst_08_2,
+            R.raw.click_burst_08_3,
             R.raw.click_burst_09,
+            R.raw.click_burst_09_2,
+            R.raw.click_burst_09_3,
             R.raw.click_burst_10,
+            R.raw.click_burst_10_2,
+            R.raw.click_burst_10_3,
             R.raw.click_burst_11,
+            R.raw.click_burst_11_2,
+            R.raw.click_burst_11_3,
             R.raw.click_burst_12,
+            R.raw.click_burst_12_2,
+            R.raw.click_burst_12_3,
             R.raw.click_burst_13,
+            R.raw.click_burst_13_2,
+            R.raw.click_burst_13_3,
             R.raw.click_burst_14,
+            R.raw.click_burst_14_2,
+            R.raw.click_burst_14_3,
             R.raw.click_burst_15,
+            R.raw.click_burst_15_2,
+            R.raw.click_burst_15_3,
             R.raw.click_burst_16,
+            R.raw.click_burst_16_2,
+            R.raw.click_burst_16_3,
             R.raw.click_burst_17,
+            R.raw.click_burst_17_2,
+            R.raw.click_burst_17_3,
             R.raw.click_burst_18,
+            R.raw.click_burst_18_2,
+            R.raw.click_burst_18_3,
             R.raw.click_burst_19,
+            R.raw.click_burst_19_2,
+            R.raw.click_burst_19_3,
             R.raw.click_burst_20,
-            R.raw.click_burst_21
+            R.raw.click_burst_20_2,
+            R.raw.click_burst_20_3,
+            R.raw.click_burst_21,
+            R.raw.click_burst_21_2,
+            R.raw.click_burst_21_3
         )
 
         @Volatile private var shared: ClickSoundEngine? = null
@@ -153,13 +201,13 @@ class ClickSoundEngine private constructor(context: Context) {
         val plan = synchronized(planLock) {
             if (!gate.allow(isTrigger, t0Ns)) return
             val rnd = ThreadLocalRandom.current()
-            ClickSoundMath.plan(tracker, t0Ns, targetCps, volumePercent, rnd.nextDouble(), rnd.nextDouble(), rnd.nextDouble())
+            ClickSoundMath.plan(tracker, t0Ns, targetCps, volumePercent, rnd)
         }
         if (plan.gain <= 0f) return
 
-        var idx = if (plan.single) 0 else 1 + plan.slice
+        var idx = plan.sample
         if (idx !in loaded.indices || !loaded[idx]) {
-            idx = if (loaded[0]) 0 else loaded.indexOfFirst { it }
+            idx = loaded.indexOfFirst { it }
             if (idx < 0) return
         }
         val sid = soundIds[idx]
